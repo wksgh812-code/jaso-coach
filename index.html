@@ -6,7 +6,12 @@
   <title>자소서 코치 — 공고 분석 & 자기소개서 작성</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#3a5bd9" />
+  <link rel="icon" href="assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-title" content="자소서 코치" />
 </head>
 <body>
   <header class="topbar">
@@ -16,11 +21,10 @@
       <button id="newAppBtn" class="btn ghost">+ 새 지원서</button>
       <button id="deleteAppBtn" class="btn ghost danger" title="현재 지원서 삭제">삭제</button>
     </div>
-    <span id="engineBadge" class="badge">확인 중…</span>
     <div class="account">
-      <span id="userLabel" class="muted small"></span>
-      <button id="loginBtn" class="btn">로그인</button>
-      <button id="logoutBtn" class="btn ghost" hidden>로그아웃</button>
+      <a class="btn ghost" href="https://wksgh812-code.github.io/esg-career-map/" target="_blank" rel="noopener">ESG 커리어 맵 ↗</a>
+      <button id="backupBtn" class="btn ghost">백업·복원</button>
+      <button id="aiBtn" class="btn">AI 설정</button>
     </div>
   </header>
 
@@ -42,13 +46,13 @@
           <label>지원 직무<input id="position" placeholder="예) 서비스 기획" /></label>
         </div>
         <div class="url-row">
-          <input id="postingUrl" placeholder="공고 URL (사람인·잡코리아 등 자바스크립트 페이지도 지원)" />
+          <input id="postingUrl" placeholder="공고 URL — AI가 페이지를 읽어 본문만 옮깁니다 (AI 설정 필요)" />
           <button id="fetchUrlBtn" class="btn">URL 불러오기</button>
         </div>
         <div class="url-row">
           <label class="btn ghost file-btn">🖼 이미지 공고 업로드<input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden /></label>
           <button id="ocrUrlBtn" class="btn ghost" hidden></button>
-          <span class="muted small">이미지로만 된 공고는 AI가 글자를 읽어 본문으로 옮깁니다.</span>
+          <span class="muted small">이미지로만 된 공고는 AI가 글자를 읽어 본문으로 옮깁니다 (AI 설정 필요).</span>
         </div>
         <label>채용공고 본문
           <textarea id="postingText" rows="16" placeholder="주요 업무, 자격 요건, 우대 사항, 인재상 등 공고 내용을 그대로 붙여넣으세요."></textarea>
@@ -176,6 +180,7 @@
           <p class="muted small">한 번 정리한 경험을 모든 지원서에서 재사용하세요.</p>
           <ul id="expList" class="exp-list"></ul>
           <button id="addExpBtn" class="btn ghost full">+ 경험 추가</button>
+          <button id="importEsgBtn" class="btn ghost full">ESG 커리어 맵에서 가져오기</button>
         </aside>
         <div class="card">
           <div id="expEmpty" class="empty">왼쪽에서 경험을 추가하세요. 프로젝트, 인턴, 동아리, 아르바이트 등 무엇이든 좋습니다.</div>
@@ -203,24 +208,19 @@
     </section>
   </main>
 
-  <!-- 로그인 -->
-  <dialog id="authDialog">
-    <form id="authForm" method="dialog">
-      <h2 id="authTitle">로그인</h2>
-      <p class="muted small">로그인하면 지원서와 경험 은행이 서버에 저장되어 어느 기기에서든 이어서 쓸 수 있습니다.</p>
-      <label id="nameRow" hidden>이름<input id="authName" autocomplete="name" /></label>
-      <label>이메일<input id="authEmail" type="email" autocomplete="email" required /></label>
-      <label>비밀번호<input id="authPw" type="password" autocomplete="current-password" minlength="8" required /></label>
-      <p id="authMsg" class="msg"></p>
-      <div class="actions">
-        <button type="button" id="authSwitch" class="btn ghost">회원가입</button>
-        <button type="button" id="authCancel" class="btn ghost">취소</button>
-        <button type="submit" id="authSubmit" class="btn primary">로그인</button>
-      </div>
-    </form>
+  <!-- 백업·복원 -->
+  <dialog id="backupDialog">
+    <h2>백업·복원</h2>
+    <p class="muted small">지원서·자소서·면접 메모·경험 은행은 <b>이 브라우저에만</b> 저장됩니다. 다른 기기로 옮기거나 브라우저 기록을 지우기 전에 백업 파일을 받아 두세요.</p>
+    <div class="url-row">
+      <button id="backupSave" class="btn primary">백업 파일 받기</button>
+      <label class="btn file-btn">백업 파일로 복원<input id="backupFile" type="file" accept="application/json,.json" hidden /></label>
+    </div>
+    <p id="backupMsg" class="muted small"></p>
+    <div class="actions"><button id="backupClose" class="btn ghost">닫기</button></div>
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js" type="module"></script>
+  <script src="assets/app.js" type="module"></script>
 </body>
 </html>

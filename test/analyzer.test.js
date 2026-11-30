@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { analyzeLocally, splitSections } from '../lib/localAnalyzer.js';
-import { feedbackLocally } from '../lib/localFeedback.js';
+import { analyzeLocally, splitSections } from '../assets/engine/analyzer.js';
+import { feedbackLocally } from '../assets/engine/feedback.js';
 
 const posting = fs.readFileSync(new URL('../samples/sample-posting.txt', import.meta.url), 'utf8');
 

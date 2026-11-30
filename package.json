@@ -1,25 +1,11 @@
 {
   "name": "jaso-coach",
-  "version": "1.0.0",
-  "description": "채용공고 분석 + 자기소개서 작성 웹앱",
+  "version": "2.0.0",
+  "description": "채용공고 분석 + 자기소개서 작성 (정적 웹사이트, 서버 없음)",
+  "private": true,
   "type": "module",
-  "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
+    "start": "node scripts/serve.mjs",
     "test": "node --test test/*.test.js"
-  },
-  "engines": {
-    "node": ">=20"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
-    "@electric-sql/pglite": "^0.6.1",
-    "express": "^4.22.3",
-    "pg": "^8.23.1",
-    "sharp": "^0.35.6"
-  },
-  "optionalDependencies": {
-    "playwright": "1.63.0"
   }
 }

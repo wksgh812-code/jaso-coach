@@ -1,8 +1,14 @@
-// 자소서 코치 — 프론트엔드
+// 자소서 코치 — 정적 웹사이트 (서버 없음). 데이터는 이 브라우저에만, AI 는 본인 키로 브라우저에서 직접 호출
+import * as ai from './ai.js';
+import * as store from './store.js';
+import { fileToTiles, MAX_TILES } from './tiles.js';
+import { analyzeLocally, COMPETENCY_DICT } from './engine/analyzer.js';
+import { feedbackLocally } from './engine/feedback.js';
+import { interviewLocally } from './engine/interview.js';
+
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, '').slice(0, 20);
-const STORE_KEY = 'jaso-coach:v1';
 const IMP_LABEL = { high: '중요도 높음', medium: '중요도 보통', low: '참고' };
 const MAX_VERSIONS = 30;
 const PRESETS = [
@@ -13,8 +19,7 @@ const fmtTime = (t) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', d
 
 // ================= 상태 =================
 let state = { apps: [], currentId: null, experiences: [] };
-let user = null;            // 로그인 사용자 (null 이면 게스트: 브라우저 저장)
-let meta = { ai: false, competencies: [] };
+const COMPETENCIES = COMPETENCY_DICT.map((c) => c.name);
 let currentQ = null;
 let currentExp = null;
 let fetchedImages = [];     // URL 불러오기에서 찾은 공고 이미지
@@ -26,69 +31,39 @@ function newApp() {
 }
 const cur = () => state.apps.find((a) => a.id === state.currentId) || state.apps[0];
 
-function loadLocal() {
-  try {
-    const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (s?.apps?.length) return { apps: s.apps, currentId: s.currentId, experiences: s.experiences || [] };
-  } catch { /* 저장소 사용 불가 */ }
-  return null;
-}
 function ensureApp() {
   if (!state.apps.length) state.apps.push(newApp());
   if (!state.apps.find((a) => a.id === state.currentId)) state.currentId = state.apps[0].id;
 }
 
-// ================= 저장 (게스트: localStorage / 로그인: 서버) =================
-const dirty = { apps: new Set(), experiences: new Set() };
+// ================= 저장 (이 브라우저) =================
 let saveTimer;
 function setSaveState(text) { for (const el of [$('#saveState'), $('#expSaveState')]) if (el) el.textContent = text; }
-
 function save(kind = 'apps', id = state.currentId) {
   if (kind === 'apps') { const a = state.apps.find((x) => x.id === id); if (a) a.updatedAt = Date.now(); }
-  dirty[kind].add(id);
   clearTimeout(saveTimer);
   setSaveState('저장 중…');
-  saveTimer = setTimeout(() => flush(), user ? 800 : 300);
+  saveTimer = setTimeout(flush, 300);
 }
-
-async function flush({ keepalive = false } = {}) {
+function flush() {
   clearTimeout(saveTimer);
-  if (!user) {
-    dirty.apps.clear(); dirty.experiences.clear();
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); setSaveState('저장됨 · 이 브라우저'); }
-    catch { setSaveState('저장 실패(브라우저 저장소 사용 불가)'); }
-    return;
-  }
-  const jobs = [];
-  for (const kind of ['apps', 'experiences']) {
-    const list = kind === 'apps' ? state.apps : state.experiences;
-    for (const id of dirty[kind]) {
-      const doc = list.find((x) => x.id === id);
-      jobs.push(doc
-        ? api(`/api/${kind}/${id}`, { data: doc }, 'PUT', { keepalive })
-        : api(`/api/${kind}/${id}`, {}, 'DELETE', { keepalive }));
-    }
-    dirty[kind].clear();
-  }
-  try { await Promise.all(jobs); setSaveState('저장됨 · 내 계정'); }
-  catch (e) { setSaveState('저장 실패 — 네트워크를 확인하세요'); toast(e.message); }
+  setSaveState(store.save(state) ? '저장됨 · 이 브라우저' : '저장 실패(브라우저 저장소 사용 불가)');
 }
-window.addEventListener('pagehide', () => flush({ keepalive: true }));
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush({ keepalive: true }); });
+// 탭을 닫거나 새로고침할 때 대기 중인 저장을 즉시 반영
+window.addEventListener('pagehide', flush);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
 // ================= 공통 =================
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
 }
-async function api(path, body, method = 'POST', extra = {}) {
-  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), ...extra });
-  const data = await r.json().catch(() => ({}));
-  if (r.status === 401 && user && !path.startsWith('/api/auth')) { user = null; renderAccount(); toast('로그인이 만료되었습니다. 다시 로그인해 주세요.'); }
-  if (!r.ok) throw new Error(data.error || `요청 실패 (${r.status})`);
-  return data;
+// AI 를 쓸 수 있으면 AI 로, 아니면(또는 실패하면) 기본 엔진으로
+async function withFallback(aiFn, localFn, label) {
+  if (!ai.hasKey()) return localFn();
+  try { return await aiFn(); }
+  catch (e) { console.error(e); return { ...localFn(), warning: `${label} 실패: ${ai.errorMessage(e)} — 기본 결과를 보여드립니다.` }; }
 }
-const get = (path) => api(path, null, 'GET');
 function busy(btn, on, label) {
   if (on) { btn.dataset.label = btn.textContent; btn.innerHTML = `<span class="spinner"></span>${esc(label)}`; btn.disabled = true; }
   else { btn.textContent = btn.dataset.label; btn.disabled = false; }
@@ -106,68 +81,30 @@ function goto(step) {
 document.querySelectorAll('.step').forEach((b) => b.addEventListener('click', () => goto(b.dataset.step)));
 document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => goto(b.dataset.goto)));
 
-// ================= 계정 =================
-let authMode = 'login';
-function renderAccount() {
-  $('#loginBtn').hidden = !!user; $('#logoutBtn').hidden = !user;
-  $('#userLabel').textContent = user ? `${user.name || user.email} 님` : '게스트 (이 브라우저에만 저장)';
+// ================= AI 설정 · 백업 =================
+function renderAiBtn() {
+  const b = $('#aiBtn');
+  b.textContent = ai.hasKey() ? `AI 설정 · ${ai.getModel().short}` : 'AI 설정';
+  b.classList.toggle('primary', !ai.hasKey());
+  b.title = ai.hasKey() ? 'AI 분석·첨삭 사용 중' : '키가 없으면 기본 분석으로 동작합니다';
 }
-function setAuthMode(mode) {
-  authMode = mode;
-  $('#authTitle').textContent = mode === 'login' ? '로그인' : '회원가입';
-  $('#authSubmit').textContent = mode === 'login' ? '로그인' : '가입하기';
-  $('#authSwitch').textContent = mode === 'login' ? '회원가입' : '로그인으로';
-  $('#nameRow').hidden = mode === 'login';
-  $('#authPw').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
-  $('#authMsg').textContent = '';
-}
-$('#loginBtn').addEventListener('click', () => { setAuthMode('login'); $('#authDialog').showModal(); $('#authEmail').focus(); });
-$('#authSwitch').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'signup' : 'login'));
-$('#authCancel').addEventListener('click', () => $('#authDialog').close());
-$('#authForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const btn = $('#authSubmit'); busy(btn, true, '확인 중');
-  try {
-    const d = await api(`/api/auth/${authMode}`, { email: $('#authEmail').value, password: $('#authPw').value, name: $('#authName').value });
-    await flush();                // 게스트 상태의 대기 중 저장 먼저 반영
-    user = d.user;
-    $('#authDialog').close(); $('#authPw').value = '';
-    await loadFromServer({ offerImport: true });
-    toast(`${user.name || user.email} 님, 환영합니다.`);
-  } catch (err) { $('#authMsg').textContent = err.message; }
-  finally { busy(btn, false); }
-});
-$('#logoutBtn').addEventListener('click', async () => {
-  await flush();
-  await api('/api/auth/logout', {}).catch(() => {});
-  user = null; currentQ = null; currentExp = null;
-  state = loadLocal() || { apps: [], currentId: null, experiences: [] };
-  ensureApp(); renderAccount(); renderAll(); toast('로그아웃했습니다.');
-});
+$('#aiBtn').addEventListener('click', () => ai.openSettings(renderAiBtn));
 
-async function loadFromServer({ offerImport = false } = {}) {
-  const [apps, exps] = await Promise.all([get('/api/apps'), get('/api/experiences')]);
-  state = { apps: apps.items, experiences: exps.items, currentId: apps.items[0]?.id };
-  // 게스트로 쓰던 데이터가 있으면 계정으로 옮길지 묻는다
-  const local = loadLocal();
-  const meaningful = local && (local.apps.some((a) => a.postingText || a.questions.some((q) => q.answer)) || local.experiences.length);
-  if (offerImport && meaningful) {
-    const serverIds = new Set(state.apps.map((a) => a.id));
-    const newApps = local.apps.filter((a) => !serverIds.has(a.id) && (a.postingText || a.questions.some((q) => q.answer)));
-    const expIds = new Set(state.experiences.map((x) => x.id));
-    const newExps = local.experiences.filter((x) => !expIds.has(x.id));
-    if ((newApps.length || newExps.length) && confirm(`이 브라우저에 저장된 지원서 ${newApps.length}개, 경험 ${newExps.length}개를 내 계정으로 옮길까요?`)) {
-      state.apps.push(...newApps); state.experiences.push(...newExps);
-      newApps.forEach((a) => dirty.apps.add(a.id)); newExps.forEach((x) => dirty.experiences.add(x.id));
-      await flush();
-      try { localStorage.removeItem(STORE_KEY); } catch { /* 무시 */ }
-      if (newApps[0]) state.currentId = newApps[0].id;
-    }
-  }
-  if (!state.apps.length) { const a = newApp(); state.apps.push(a); state.currentId = a.id; dirty.apps.add(a.id); flush(); }
-  ensureApp(); currentQ = null; currentExp = null;
-  renderAccount(); renderAll();
-}
+$('#backupBtn').addEventListener('click', () => {
+  $('#backupMsg').textContent = `현재 지원서 ${state.apps.length}개, 경험 ${state.experiences.length}개`;
+  $('#backupDialog').showModal();
+});
+$('#backupClose').addEventListener('click', () => $('#backupDialog').close());
+$('#backupSave').addEventListener('click', () => { flush(); store.downloadFile(`jaso-coach-backup-${new Date().toISOString().slice(0, 10)}.json`, store.exportJSON(state)); });
+$('#backupFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const next = store.importJSON(await f.text());
+    if (!confirm(`백업 파일(지원서 ${next.apps.length}개, 경험 ${next.experiences.length}개)로 현재 데이터를 바꿀까요?`)) return;
+    state = next; ensureApp(); currentQ = null; currentExp = null; flush(); renderAll();
+    $('#backupMsg').textContent = `복원했습니다: 지원서 ${state.apps.length}개, 경험 ${state.experiences.length}개`;
+  } catch (err) { $('#backupMsg').textContent = '복원하지 못했습니다. ' + err.message; }
+});
 
 // ================= 지원서 선택 =================
 function renderAppSelect() {
@@ -176,7 +113,7 @@ function renderAppSelect() {
     .map((a) => `<option value="${a.id}">${esc([a.company, a.position].filter(Boolean).join(' · ') || '새 지원서')}</option>`).join('');
   sel.value = state.currentId;
 }
-$('#appSelect').addEventListener('change', (e) => { state.currentId = e.target.value; currentQ = null; fetchedImages = []; renderAll(); if (!user) save(); });
+$('#appSelect').addEventListener('change', (e) => { state.currentId = e.target.value; currentQ = null; fetchedImages = []; renderAll(); save(); });
 $('#newAppBtn').addEventListener('click', () => {
   const a = newApp(); state.apps.push(a); state.currentId = a.id; currentQ = null; fetchedImages = []; save('apps', a.id); renderAll(); goto('posting');
 });
@@ -220,51 +157,62 @@ function postingMsg(text, warn = false) { $('#postingMsg').className = warn ? 'm
 
 $('#fetchUrlBtn').addEventListener('click', async () => {
   const btn = $('#fetchUrlBtn'); const url = $('#postingUrl').value.trim();
-  if (!url) return toast('URL을 입력하세요.');
-  busy(btn, true, '불러오는 중 (최대 30초)');
+  if (!/^https?:\/\//.test(url)) return toast('http:// 또는 https:// 로 시작하는 URL을 입력하세요.');
+  if (!ai.hasKey()) return postingMsg('URL 불러오기는 AI가 페이지를 대신 읽어 오는 방식이라 "AI 설정"에서 키를 입력해야 합니다. 키가 없으면 공고 내용을 복사해 붙여넣어 주세요.', true);
+  busy(btn, true, 'AI가 페이지를 읽는 중 (최대 1분)');
   try {
-    const d = await api('/api/fetch-posting', { url });
-    if (d.text) setPostingText(d.text);
-    fetchedImages = d.images || [];
+    const d = await ai.fetchPosting(url);
+    fetchedImages = d.images;
     renderOcrUrlBtn();
-    postingMsg(d.warning || '', true);
-    toast(d.via === 'browser' ? '브라우저로 렌더링해 본문을 가져왔습니다.' : '공고 본문을 불러왔습니다. 불필요한 부분은 지워주세요.');
-  } catch (e) { postingMsg(e.message); }
+    if (d.text) { setPostingText(d.text); postingMsg(''); toast('공고 본문을 불러왔습니다. 빠진 내용이 없는지 확인해 주세요.'); }
+    else postingMsg(`본문이 이미지로 되어 있습니다. 이미지를 저장해 '이미지 공고 업로드'로 올리거나, 아래 버튼으로 읽어 보세요.`, true);
+  } catch (e) { postingMsg(ai.errorMessage(e)); }
   finally { busy(btn, false); }
 });
 
-async function runOcr(body, btn) {
-  if (!meta.ai) return postingMsg('이미지 글자 읽기는 서버에 AI(API 키)가 설정되어 있어야 사용할 수 있습니다.');
+async function runOcr(getTiles, btn) {
+  if (!ai.hasKey()) return postingMsg('이미지 글자 읽기는 "AI 설정"에서 Claude API 키를 입력해야 쓸 수 있습니다.');
   busy(btn, true, 'AI가 이미지를 읽는 중');
   try {
-    const d = await api('/api/ocr', body);
+    const tiles = (await getTiles()).slice(0, MAX_TILES);
+    if (!tiles.length) throw new Error('읽을 이미지가 없습니다.');
+    const text = await ai.ocr(tiles);
     const prev = cur().postingText.trim();
-    setPostingText(prev ? `${prev}\n\n${d.text}` : d.text);
+    setPostingText(prev ? `${prev}\n\n${text}` : text);
     postingMsg('');
     toast('이미지의 글자를 본문에 추가했습니다. 오탈자가 없는지 확인해 주세요.');
-  } catch (e) { postingMsg(e.message); }
+  } catch (e) { postingMsg(ai.errorMessage(e)); }
   finally { busy(btn, false); }
 }
-$('#ocrUrlBtn').addEventListener('click', () => runOcr({ imageUrls: fetchedImages.slice(0, 5) }, $('#ocrUrlBtn')));
-$('#imageInput').addEventListener('change', async (e) => {
+// URL 에서 찾은 이미지: 브라우저가 직접 받을 수 있는 경우만(CORS 허용) 가능
+$('#ocrUrlBtn').addEventListener('click', () => runOcr(async () => {
+  const out = [];
+  for (const u of fetchedImages.slice(0, 5)) {
+    try { const r = await fetch(u); if (r.ok) out.push(...(await fileToTiles(await r.blob()))); } catch { /* 다른 사이트가 막은 이미지 */ }
+  }
+  if (!out.length) throw new Error('이 사이트는 이미지를 직접 가져오는 것을 막고 있습니다. 공고 이미지를 저장한 뒤 "이미지 공고 업로드"로 올려 주세요.');
+  return out;
+}, $('#ocrUrlBtn')));
+$('#imageInput').addEventListener('change', (e) => {
   const files = [...e.target.files].slice(0, 5);
   e.target.value = '';
   if (!files.length) return;
-  if (files.some((f) => f.size > 10 * 1024 * 1024)) return postingMsg('이미지는 한 장에 10MB 이하만 올릴 수 있습니다.');
-  const images = await Promise.all(files.map((f) => new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve({ media_type: f.type, data: String(r.result).split(',')[1] });
-    r.onerror = reject; r.readAsDataURL(f);
-  })));
-  runOcr({ images }, $('.file-btn'));
+  if (files.some((f) => f.size > 20 * 1024 * 1024)) return postingMsg('이미지는 한 장에 20MB 이하만 올릴 수 있습니다.');
+  runOcr(async () => (await Promise.all(files.map(fileToTiles))).flat(), $('.file-btn'));
 });
 
 $('#analyzeBtn').addEventListener('click', async () => {
   const a = cur(); const btn = $('#analyzeBtn');
-  busy(btn, true, meta.ai && !$('#forceLocal').checked ? 'AI가 공고를 읽는 중 (최대 1분)' : '분석 중');
+  const text = a.postingText.trim();
+  if (text.length < 30) return postingMsg('채용공고 내용을 30자 이상 입력해 주세요.');
+  const useAi = ai.hasKey() && !$('#forceLocal').checked;
+  busy(btn, true, useAi ? 'AI가 공고를 읽는 중 (최대 1분)' : '분석 중');
   postingMsg('');
+  const args = { postingText: text.slice(0, 30000), company: a.company, position: a.position };
   try {
-    a.analysis = await api('/api/analyze', { postingText: a.postingText, company: a.company, position: a.position, mode: $('#forceLocal').checked ? 'local' : 'auto' });
+    a.analysis = useAi
+      ? await withFallback(() => ai.analyze(args), () => analyzeLocally(args), 'AI 분석')
+      : analyzeLocally(args);
     if (!a.company && a.analysis.company) a.company = a.analysis.company;
     if (!a.position && a.analysis.position) a.position = a.analysis.position;
     save(); renderAppSelect(); renderAnalysis(); goto('analysis');
@@ -426,7 +374,7 @@ $('#versionPanel').addEventListener('click', (e) => {
 });
 
 // ---------- 추천 경험 ----------
-function expText(x) { return [x.title, x.role, x.s, x.t, x.a, x.r, ...(x.competencies || [])].join(' '); }
+function expText(x) { return [x.title, x.role, x.s, x.t, x.a, x.r, ...(x.competencies || []), ...(x.tags || [])].join(' '); }
 function scoreExp(x, an) {
   if (!an) return 0;
   let s = 0;
@@ -478,7 +426,9 @@ $('#feedbackBtn').addEventListener('click', async () => {
   const q = getQ(); if (!q) return;
   const btn = $('#feedbackBtn'); busy(btn, true, '첨삭 중');
   try {
-    q.feedback = await api('/api/feedback', { question: q.title, limit: q.limit, answer: q.answer, analysis: cur().analysis });
+    if (q.answer.trim().length < 20) throw new Error('답변을 20자 이상 작성한 뒤 첨삭을 요청해 주세요.');
+    const args = { question: q.title, limit: q.limit, answer: q.answer.slice(0, 10000), analysis: cur().analysis };
+    q.feedback = await withFallback(() => ai.feedback(args), () => feedbackLocally(args), 'AI 첨삭');
     snapshot(q, `첨삭 ${q.feedback.score}점`);
     $('#feedbackView').innerHTML = feedbackHtml(q.feedback); renderVersions(); save();
   } catch (e) { toast(e.message); }
@@ -530,9 +480,10 @@ $('#interviewBtn').addEventListener('click', async () => {
   if (!a.analysis) return goto('posting');
   const prev = a.interview;
   if (prev?.questions.some((q) => q.note) && !confirm('새로 생성하면 기존 질문과 답변 메모가 바뀝니다. 계속할까요?')) return;
-  const btn = $('#interviewBtn'); busy(btn, true, meta.ai ? 'AI가 질문을 만드는 중 (최대 1분)' : '생성 중');
+  const btn = $('#interviewBtn'); busy(btn, true, ai.hasKey() ? 'AI가 질문을 만드는 중 (최대 1분)' : '생성 중');
   try {
-    const d = await api('/api/interview', { analysis: a.analysis, questions: a.questions.map((q) => ({ title: q.title, answer: q.answer })) });
+    const args = { analysis: a.analysis, questions: a.questions.slice(0, 10).map((q) => ({ title: q.title, answer: q.answer })) };
+    const d = await withFallback(() => ai.interview(args), () => interviewLocally(args), 'AI 질문 생성');
     a.interview = { ...d, at: Date.now() }; save(); renderInterview();
   } catch (e) { $('#interviewMsg').className = 'msg'; $('#interviewMsg').textContent = e.message; }
   finally { busy(btn, false); }
@@ -550,7 +501,7 @@ function renderBank() {
   $('#expEmpty').hidden = !!x; $('#expForm').hidden = !x;
   if (!x) return;
   for (const [sel, key] of EXP_FIELDS) $(sel).value = x[key] || '';
-  $('#eComps').innerHTML = meta.competencies.map((c) => `<button type="button" class="chip toggle ${(x.competencies || []).includes(c) ? 'on' : ''}" data-comp="${esc(c)}">${esc(c)}</button>`).join('');
+  $('#eComps').innerHTML = [...new Set([...COMPETENCIES, ...(x.competencies || [])])].map((c) => `<button type="button" class="chip toggle ${(x.competencies || []).includes(c) ? 'on' : ''}" data-comp="${esc(c)}">${esc(c)}</button>`).join('');
 }
 $('#expList').addEventListener('click', (e) => { const li = e.target.closest('li[data-id]'); if (li) { currentExp = li.dataset.id; renderBank(); } });
 $('#addExpBtn').addEventListener('click', () => {
@@ -573,6 +524,13 @@ $('#eComps').addEventListener('click', (e) => {
   x.competencies = x.competencies.includes(c) ? x.competencies.filter((v) => v !== c) : [...x.competencies, c];
   e.target.classList.toggle('on'); save('experiences', x.id);
 });
+$('#importEsgBtn').addEventListener('click', () => {
+  const list = store.esgExperiences(state.experiences);
+  if (!list.length) return toast('가져올 경험이 없습니다. ESG 커리어 맵의 "경험 키워드"에 정리한 경험을 가져옵니다(이미 가져온 것·예시 제외).');
+  if (!confirm(`ESG 커리어 맵에 정리한 경험 ${list.length}개를 경험 은행으로 가져올까요?`)) return;
+  state.experiences.unshift(...list); currentExp = list[0].id; save('experiences'); renderBank();
+  toast(`경험 ${list.length}개를 가져왔습니다.`);
+});
 $('#deleteExpBtn').addEventListener('click', () => {
   const x = getExp(); if (!x || !confirm('이 경험을 삭제할까요?')) return;
   state.experiences = state.experiences.filter((v) => v.id !== x.id); save('experiences', x.id); currentExp = null; renderBank();
@@ -585,15 +543,5 @@ function renderAll() {
   if ($('#step-bank').classList.contains('active')) renderBank();
 }
 
-(async function start() {
-  try { meta = await get('/api/status'); } catch { $('#engineBadge').textContent = '서버 연결 실패'; }
-  const b = $('#engineBadge'); b.className = `badge ${meta.ai ? 'ai' : 'local'}`;
-  b.textContent = meta.ai ? 'AI 분석 사용 가능' : '기본 분석 모드';
-  b.title = meta.ai ? `모델: ${meta.model}` : '서버에 ANTHROPIC_API_KEY를 설정하면 AI 분석/첨삭/면접 질문이 켜집니다.';
-  user = meta.user || null;
-  if (user) {
-    try { await loadFromServer(); return; } catch { user = null; }
-  }
-  state = loadLocal() || { apps: [], currentId: null, experiences: [] };
-  ensureApp(); renderAccount(); renderAll();
-})();
+state = store.load();
+ensureApp(); renderAiBtn(); renderAll();

@@ -146,3 +146,15 @@ dialog label { margin-bottom: 12px; }
   .brand { flex: 1; } .app-picker { flex: 1 1 100%; order: 3; min-width: 0; } .app-picker select { flex: 1; min-width: 0; max-width: none; }
   .account { order: 2; } #engineBadge { order: 4; } #userLabel { display: none; }
 }
+
+/* ---- 정적 사이트: AI 설정 ---- */
+dialog.settings { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
+dialog h4 { margin: 14px 0 6px; font-size: 14px; }
+.models { display: grid; gap: 6px; margin-top: 8px; }
+.model { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: start; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; cursor: pointer; flex-direction: row; font-weight: 400; margin: 0 !important; }
+.model input { width: auto; margin-top: 5px; }
+.model .price { text-align: right; white-space: nowrap; }
+.cost { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cost td { padding: 5px 0; border-bottom: 1px solid var(--line); } .cost .num { text-align: right; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+@media (max-width: 760px) { .account a.btn { display: none; } }
