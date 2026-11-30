@@ -279,8 +279,41 @@ $('#questionList').addEventListener('click', (e) => {
   const li = e.target.closest('li'); if (!li) return; currentQ = li.dataset.id; $('#versionPanel').hidden = true; renderWriter();
 });
 
+// 2단계 분석 결과를 작성 화면 왼쪽(문항 아래)에 요약해서 보여 준다
+function renderNeeds() {
+  const an = cur().analysis;
+  const el = $('#needsView');
+  if (!an) {
+    el.innerHTML = '<p class="muted small">공고를 분석하면 이 공고가 요구하는 역량이 여기에 정리됩니다. <button class="link-btn" data-goto="posting">공고 입력하기 ›</button></p>';
+    return;
+  }
+  const open = new Set([...el.querySelectorAll('details[open]')].map((d) => d.dataset.key));
+  const first = !el.dataset.rendered || el.dataset.for !== cur().id;
+  const isOpen = (key, dflt) => (first ? dflt : open.has(key)) ? 'open' : '';
+  const sub = (key, title, items, tag = 'ul') => items?.length
+    ? `<details class="sub" data-key="${key}" ${isOpen(key, false)}><summary><span class="nm">${title}</span><span class="muted small">${items.length}</span></summary>
+        <div class="nd-body"><${tag}>${items.map((i) => `<li>${esc(i)}</li>`).join('')}</${tag}></div></details>` : '';
+  el.innerHTML = `
+    ${an.summary ? `<p class="lead-sm">${esc(an.summary)}</p>` : ''}
+    ${(an.competencies || []).map((c, i) => `
+      <details class="${esc(c.importance)}" data-key="c${i}" data-need="${i}" ${isOpen('c' + i, i === 0)}>
+        <summary><span class="tick" aria-hidden="true">✓</span><span class="nm">${i + 1}. ${esc(c.name)}</span><span class="imp ${esc(c.importance)}">${IMP_LABEL[c.importance] || ''}</span></summary>
+        <div class="nd-body">
+          ${c.evidence ? `<div class="evidence">“${esc(c.evidence)}”</div>` : ''}
+          ${c.keywords?.length ? `<div class="chips">${c.keywords.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div>` : ''}
+          ${c.how_to_show ? `<p class="how">💡 ${esc(c.how_to_show)}</p>` : ''}
+        </div>
+      </details>`).join('') || '<p class="muted small">감지된 역량이 없습니다.</p>'}
+    ${sub('req', '자격 요건', an.requirements)}
+    ${sub('pref', '우대 사항', an.preferred)}
+    ${sub('tips', '맞춤 작성 전략', an.writing_tips, 'ol')}`;
+  el.dataset.rendered = '1'; el.dataset.for = cur().id;
+}
+$('#needsView').addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) goto(g.dataset.goto); });
+
 function renderWriter() {
   renderQuestionList();
+  renderNeeds();
   const q = getQ();
   $('#editorEmpty').hidden = !!q; $('#editorBody').hidden = !q;
   $('#feedbackView').innerHTML = q?.feedback ? feedbackHtml(q.feedback) : '';
@@ -316,9 +349,11 @@ function renderCoverage(currentText) {
     $('#keywordUse').innerHTML = ''; return;
   }
   const all = cur().questions.map((q) => q.answer).join('\n');
-  $('#coverageList').innerHTML = (an.competencies || []).map((c) => {
+  $('#coverageList').innerHTML = (an.competencies || []).map((c, i) => {
     const words = [...new Set([c.name.split('/')[0].trim(), ...(c.keywords || [])])];
     const here = words.filter((w) => has(currentText, w));
+    const need = $(`#needsView [data-need="${i}"]`);
+    if (need) { need.classList.toggle('on', here.length > 0); need.title = here.length ? `이 문항에 드러남: ${here.join(', ')}` : '이 문항에서 아직 드러나지 않음'; }
     const anywhere = words.some((w) => has(all, w));
     return `<li class="${here.length ? 'on' : ''}" title="${esc(c.how_to_show)}">
       <span class="dot">${here.length ? '✓' : ''}</span>

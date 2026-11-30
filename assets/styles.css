@@ -65,7 +65,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 24px 48px; }
 .chip { font-size: 13px; padding: 3px 10px; border-radius: 99px; background: var(--primary-weak); color: var(--primary); border: 0; font-family: inherit; cursor: default; }
 .chip.btnlike { cursor: pointer; } .chip.used { background: var(--ok-weak); color: var(--ok); } .chip.unused { background: var(--line); color: var(--muted); }
 
-.writer { display: grid; grid-template-columns: 240px 1fr 320px; gap: 16px; align-items: start; }
+.writer { display: grid; grid-template-columns: 280px 1fr 320px; gap: 16px; align-items: start; }
 .writer .card { margin: 0; } .q-list, .side { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow: auto; }
 #questionList { list-style: none; padding: 0; margin: 0 0 8px; }
 #questionList li { padding: 9px 10px; border-radius: 8px; cursor: pointer; margin: 2px 0; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
@@ -158,3 +158,23 @@ dialog h4 { margin: 14px 0 6px; font-size: 14px; }
 .cost td { padding: 5px 0; border-bottom: 1px solid var(--line); } .cost .num { text-align: right; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 @media (max-width: 760px) { .account a.btn { display: none; } }
+
+/* ---- 작성 화면 좌측: 필요 역량 요약 ---- */
+.needs-head { display: flex; justify-content: space-between; align-items: baseline; }
+.needs-head h3 { margin: 0 0 6px; }
+.link-btn { border: 0; background: none; color: var(--primary); font: inherit; font-size: 13px; cursor: pointer; padding: 0; }
+.needs .lead-sm { font-size: 13px; margin: 0 0 10px; color: var(--muted); }
+.needs details { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px; margin-bottom: 6px; background: var(--surface); }
+.needs details.high { border-left-color: var(--danger); } .needs details.medium { border-left-color: var(--warn); } .needs details.low { border-left-color: var(--ok); }
+.needs summary { list-style: none; cursor: pointer; padding: 8px 10px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; }
+.needs summary::-webkit-details-marker { display: none; }
+.needs summary .nm { flex: 1; min-width: 0; }
+.needs summary .imp { font-size: 11px; white-space: nowrap; }
+.needs summary .tick { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: var(--line); color: transparent; }
+.needs details.on summary .tick { background: var(--ok); color: #fff; }
+.needs .nd-body { padding: 0 10px 10px; font-size: 13px; }
+.needs .nd-body .evidence { margin: 4px 0 6px; }
+.needs .nd-body .how { margin: 6px 0 0; font-size: 13px; }
+.needs .chips .chip { font-size: 12px; padding: 2px 8px; }
+.needs details.sub { border-left-color: var(--line); }
+.needs details.sub ul, .needs details.sub ol { padding-left: 18px; margin: 0; }
