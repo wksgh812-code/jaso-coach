@@ -30,9 +30,10 @@
 
   <nav class="steps" role="tablist">
     <button class="step active" data-step="posting" role="tab"><b>1</b> 공고 입력</button>
-    <button class="step" data-step="analysis" role="tab"><b>2</b> 역량 분석</button>
-    <button class="step" data-step="write" role="tab"><b>3</b> 자소서 작성</button>
-    <button class="step" data-step="interview" role="tab"><b>4</b> 면접 대비</button>
+    <button class="step" data-step="analysis" role="tab"><b>2</b> 공고 분석</button>
+    <button class="step" data-step="company" role="tab"><b>3</b> 기업 분석</button>
+    <button class="step" data-step="write" role="tab"><b>4</b> 자소서 작성</button>
+    <button class="step" data-step="interview" role="tab"><b>5</b> 면접 대비</button>
     <button class="step bank" data-step="bank" role="tab">📂 경험 은행</button>
   </nav>
 
@@ -96,11 +97,83 @@
         </div>
 
         <div class="card"><h3>이 공고 맞춤 작성 전략</h3><ol id="aTips"></ol></div>
-        <div class="actions end"><button class="btn primary" data-goto="write">자소서 작성 시작 →</button></div>
+        <div class="actions end">
+          <button class="btn" data-goto="company">기업 심층 분석 →</button>
+          <button class="btn primary" data-goto="write">자소서 작성 시작 →</button>
+        </div>
       </div>
     </section>
 
-    <!-- STEP 3 -->
+    <!-- STEP 3: 기업 분석 -->
+    <section id="step-company" class="panel">
+      <div class="company-layout">
+        <aside class="card src-panel">
+          <h3>🏢 기업 자료</h3>
+          <label>기업명<input id="cCompany" placeholder="예) 삼성전자" /></label>
+          <p class="muted small">기업명이 같은 지원서끼리 자료와 분석을 함께 씁니다.</p>
+          <label class="inline"><input type="checkbox" id="cIncludePosting" checked /> 이 지원서의 채용공고 포함</label>
+          <ul id="sourceList" class="src-list"></ul>
+          <p id="storageNote" class="muted small"></p>
+
+          <details class="add-src" open>
+            <summary><b>+ 자료 추가</b></summary>
+            <div class="row">
+              <label>종류<select id="srcType"></select></label>
+            </div>
+            <label>제목 (선택)<input id="srcTitle" placeholder="예) 2025년 4분기 실적발표, 잡플래닛 면접 후기" /></label>
+            <div class="seg" role="tablist">
+              <button class="seg-btn on" data-mode="text">텍스트</button>
+              <button class="seg-btn" data-mode="pdf">PDF</button>
+              <button class="seg-btn" data-mode="url">URL (AI)</button>
+              <button class="seg-btn" data-mode="img">이미지 (AI)</button>
+            </div>
+            <div class="seg-pane" data-pane="text">
+              <textarea id="srcText" rows="7" placeholder="후기, 홈페이지 인재상, 기사 등을 붙여넣으세요."></textarea>
+              <button id="srcAddText" class="btn primary full">자료 추가</button>
+            </div>
+            <div class="seg-pane" data-pane="pdf" hidden>
+              <label class="btn ghost file-btn full">📄 PDF 파일 고르기<input id="srcPdf" type="file" accept="application/pdf,.pdf" hidden /></label>
+              <div class="row">
+                <label>시작 쪽<input id="pdfFrom" type="number" min="1" placeholder="1" /></label>
+                <label>끝 쪽<input id="pdfTo" type="number" min="1" placeholder="끝까지" /></label>
+              </div>
+              <p class="muted small">IR 자료·사업보고서처럼 긴 파일은 필요한 쪽만 고르세요. 글자는 이 브라우저 안에서만 추출됩니다.</p>
+            </div>
+            <div class="seg-pane" data-pane="url" hidden>
+              <input id="srcUrl" placeholder="https:// 홈페이지 인재상 페이지, 기사 등" />
+              <button id="srcAddUrl" class="btn primary full">AI로 읽어서 추가</button>
+            </div>
+            <div class="seg-pane" data-pane="img" hidden>
+              <label class="btn ghost file-btn full">🖼 이미지 고르기 (후기 캡처, 카드뉴스 등)<input id="srcImg" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden /></label>
+            </div>
+            <p id="srcMsg" class="msg"></p>
+          </details>
+          <hr />
+          <button id="esgSrcBtn" class="btn ghost full">🌱 ESG 커리어 맵 사회공헌 자료 가져오기</button>
+          <button id="webResearchBtn" class="btn ghost full">🔎 AI로 웹에서 자료 찾기</button>
+          <p class="muted small">취업 후기 사이트(잡플래닛·블라인드 등)는 로그인이 필요해 자동으로 읽지 못합니다. 본인이 볼 수 있는 후기를 복사해 붙여넣거나 캡처 이미지로 올려 주세요.</p>
+        </aside>
+
+        <div>
+          <div class="card">
+            <div class="summary-head">
+              <div>
+                <h2 id="cTitle">기업 심층 분석</h2>
+                <p class="muted">공고·취업 후기·IR 자료·홈페이지를 함께 읽고, 기업이 요구하는 역량과 자주 쓰는 말을 정리합니다.</p>
+              </div>
+              <div class="actions-col">
+                <button id="companyAnalyzeBtn" class="btn primary">분석하기</button>
+                <label class="inline small"><input type="checkbox" id="cForceLocal" /> 기본 분석만</label>
+              </div>
+            </div>
+            <p id="companyMsg" class="msg"></p>
+          </div>
+          <div id="companyResult"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 4 -->
     <section id="step-write" class="panel">
       <div class="writer">
         <aside class="q-list card">

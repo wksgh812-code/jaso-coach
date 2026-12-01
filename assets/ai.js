@@ -10,14 +10,15 @@ const USD_KRW = 1400;
 
 // 100만 토큰당 가격(달러). Haiku 5.5 는 요청당 입력 10만 토큰 이하 기준
 export const MODELS = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', short: 'Opus 5.5', in: 4, out: 20, desc: '가장 정확합니다. 공고 분석·첨삭의 질이 가장 좋습니다.', fallback: true, fetchTool: 'web_fetch_20260209' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', short: 'Sonnet 5.5', in: 2, out: 10, desc: 'Opus의 절반 가격입니다. 대부분의 작업에 충분합니다.', fallback: true, fetchTool: 'web_fetch_20260209' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', short: 'Haiku 5.5', in: 0.10, out: 0.50, desc: '가장 저렴하고 빠릅니다. 깊은 첨삭은 다소 약할 수 있습니다.', fallback: false, fetchTool: 'web_fetch_20250910' },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', short: 'Opus 5.5', in: 4, out: 20, desc: '가장 정확합니다. 공고 분석·첨삭의 질이 가장 좋습니다.', fallback: true, fetchTool: 'web_fetch_20260209', searchTool: 'web_search_20260209' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', short: 'Sonnet 5.5', in: 2, out: 10, desc: 'Opus의 절반 가격입니다. 대부분의 작업에 충분합니다.', fallback: true, fetchTool: 'web_fetch_20260209', searchTool: 'web_search_20260209' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', short: 'Haiku 5.5', in: 0.10, out: 0.50, desc: '가장 저렴하고 빠릅니다. 깊은 첨삭은 다소 약할 수 있습니다.', fallback: false, fetchTool: 'web_fetch_20250910', searchTool: 'web_search_20250305' },
 ];
 // 기능별 1회 예상 토큰 (입력, 출력) — 공고·글 길이에 따라 달라지는 대략값
 const USAGE = [
   ['공고 분석', 5000, 4000], ['문항 첨삭', 5000, 4000], ['면접 질문 생성', 7000, 5000],
   ['URL로 공고 불러오기', 25000, 4000], ['이미지 공고 읽기 (이미지 5장 기준)', 12000, 4000],
+  ['기업 심층 분석 (자료 합계 5만 자 기준)', 40000, 8000], ['AI 웹 조사 (검색 포함)', 60000, 6000],
 ];
 
 const store = {
@@ -131,7 +132,7 @@ const FEEDBACK_SYSTEM = `당신은 한국 대기업·스타트업 서류 평가 
 - revised_example: 답변 중 가장 개선 효과가 큰 한 단락을 다듬은 예시. 지원자가 쓰지 않은 경험·수치를 지어내지 말고, 필요하면 [구체적 수치] 같은 자리표시로 남깁니다.
 - 글자수 제한이 주어지면 초과/부족 여부를 improvements 에 반영합니다.`;
 
-export async function feedback({ question, limit, answer, analysis }) {
+export async function feedback({ question, limit, answer, analysis, companyBrief = '' }) {
   const comp = (analysis?.competencies || []).map((c) => `- ${c.name}: ${c.how_to_show || ''}`).join('\n');
   const user = `<공고 분석>
 기업/직무: ${analysis?.company || ''} / ${analysis?.position || ''}
@@ -140,7 +141,7 @@ export async function feedback({ question, limit, answer, analysis }) {
 ${comp || '(없음)'}
 핵심 키워드: ${(analysis?.keywords || []).join(', ')}
 </공고 분석>
-
+${companyBrief ? `\n<기업 심층 분석>\n${companyBrief}\n</기업 심층 분석>\n(인재상·핵심가치·기업이 자주 쓰는 말이 답변에 자연스럽게 녹아 있는지도 평가하세요.)\n` : ''}
 <문항>${question}</문항>
 <글자수 제한>${limit ? `${limit}자 (현재 ${answer.length}자)` : '제한 없음'}</글자수 제한>
 
@@ -162,7 +163,7 @@ const INTERVIEW_SYSTEM = `당신은 한국 기업의 1차(실무)·2차(임원) 
 - tip: 답변 방향과 피해야 할 함정(1~2문장). 지원자의 경험을 지어내지 않습니다.
 - 공고나 자소서에 없는 회사 정보를 사실처럼 쓰지 않습니다.`;
 
-export async function interview({ analysis, questions }) {
+export async function interview({ analysis, questions, companyBrief = '' }) {
   const essays = (questions || []).filter((q) => q.answer?.trim())
     .map((q, i) => `<문항 ${i + 1}>${q.title}</문항 ${i + 1}>\n<답변 ${i + 1}>\n${q.answer.slice(0, 4000)}\n</답변 ${i + 1}>`).join('\n\n');
   const user = `<공고 분석>
@@ -173,7 +174,7 @@ export async function interview({ analysis, questions }) {
 우대 사항: ${(analysis?.preferred || []).join(' / ')}
 요구 역량: ${(analysis?.competencies || []).map((c) => c.name).join(', ')}
 </공고 분석>
-
+${companyBrief ? `\n<기업 심층 분석>\n${companyBrief}\n</기업 심층 분석>\n(취업 후기에 나온 실제 면접 경향과 기업 사업 이슈를 '기업/산업'·'인성' 질문에 반영하세요.)\n` : ''}
 <자기소개서>
 ${essays || '(아직 작성하지 않음)'}
 </자기소개서>`;
@@ -231,7 +232,92 @@ export async function fetchPosting(url) {
   return { text, images: [] };
 }
 
-// ---------------- 간단한 마크다운 없음: 설정 대화 상자 ----------------
+// ---------------- 기업 심층 분석 ----------------
+const COMPANY_SCHEMA = obj({
+  summary: str,
+  competencies: { type: 'array', items: obj({
+    name: str, importance: { type: 'string', enum: ['high', 'medium', 'low'] }, why: str,
+    evidence: { type: 'array', items: obj({ source: str, quote: str }) }, how_to_show: str }) },
+  core_values: { type: 'array', items: obj({ value: str, meaning: str, source: str }) },
+  company_language: { type: 'array', items: obj({ term: str, meaning: str, usage_tip: str }) },
+  business_points: { type: 'array', items: obj({ point: str, source: str }) },
+  hiring_insights: { type: 'array', items: obj({ insight: str, source: str }) },
+  motivation_hooks: strArr,
+  cautions: strArr,
+});
+
+const COMPANY_SYSTEM = `당신은 한국 기업 분석과 자기소개서 전략을 돕는 취업 컨설턴트입니다.
+사용자가 모은 여러 자료(채용공고, 취업·면접 후기, IR·사업보고서, 홈페이지·인재상, 기사, 사회공헌 자료, 웹 조사 결과)를 함께 읽고,
+이 기업이 실제로 원하는 사람과 이 기업이 쓰는 말을 정리합니다.
+
+규칙:
+- 모든 출력은 한국어로 작성합니다. 자료에 없는 사실은 지어내지 않습니다. 자료끼리 다르면 공식 자료(공고·홈페이지·IR)를 우선하되 차이를 why 나 cautions 에 적습니다.
+- source 에는 근거가 된 자료 종류 이름을 그대로 씁니다(예: "채용공고", "취업·면접 후기", "IR·사업보고서").
+- competencies: 5~8개, 중요도 순. 여러 종류의 자료에서 공통으로 드러날수록 중요도를 높입니다.
+  why 는 왜 이 회사에 이 역량이 필요한지(사업·직무와 연결) 1~2문장, evidence 는 자료별 근거 인용 1~3개(짧게), how_to_show 는 자소서에서 보여 주는 방법.
+- core_values: 공식 인재상·핵심가치·일하는 방식. 공식 표현이 있으면 그대로 씁니다.
+- company_language: 이 회사가 자료 전반에서 반복해서 쓰는 고유한 표현·키워드 8~15개(사용자가 준 단어 빈도 표를 참고하되, 흔한 일반 명사보다 이 회사다운 말을 고릅니다).
+  meaning 은 회사가 그 말을 어떤 뜻으로 쓰는지, usage_tip 은 자소서에서 어색하지 않게 녹이는 방법.
+- business_points: IR·기사·홈페이지에서 읽히는 사업 현황, 성장 전략, 최근 이슈 3~7개(지원동기·입사 후 포부 소재로 쓸 수 있게).
+- hiring_insights: 후기에서 읽히는 전형 특징, 면접에서 자주 묻는 것, 중요하게 보는 점 3~7개. 후기가 없으면 빈 배열.
+- motivation_hooks: 이 자료로 쓸 수 있는 지원동기·포부 소재 3~5개(지원자 경험을 지어내지 않고 연결 방향만 제시).
+- cautions: 피해야 할 표현이나 오해, 자료 간 차이, 자료가 부족한 부분 1~4개.`;
+
+const MAX_SOURCE_CHARS = 40000, MAX_TOTAL_CHARS = 150000;
+export function trimSources(sources) {
+  let budget = MAX_TOTAL_CHARS;
+  return sources.map((s) => {
+    const text = s.text.slice(0, Math.min(MAX_SOURCE_CHARS, Math.max(0, budget)));
+    budget -= text.length;
+    return { ...s, text, cut: text.length < s.text.length };
+  }).filter((s) => s.text);
+}
+
+export async function companyAnalyze({ company, position, sources, typeName, words }) {
+  const trimmed = trimSources(sources);
+  const docs = trimmed.map((s, i) => `<자료 ${i + 1} 종류="${typeName(s.type)}" 제목="${(s.title || '').replace(/"/g, "'")}"${s.cut ? ' 일부만="예"' : ''}>\n${s.text}\n</자료 ${i + 1}>`).join('\n\n');
+  const freq = (words?.overall || []).slice(0, 30).map((w) => `${w.word}(${w.count})`).join(', ');
+  const user = `기업명: ${company}\n지원 직무: ${position || '(미입력)'}\n\n<자주 나온 단어 (자동 집계, 참고용)>\n${freq || '(없음)'}\n</자주 나온 단어>\n\n${docs}`;
+  const res = await json({ system: COMPANY_SYSTEM, user, schema: COMPANY_SCHEMA, effort: 'medium' });
+  return { ...res, cut: trimmed.some((s) => s.cut) || trimmed.length < sources.length };
+}
+
+// ---------------- AI 웹 조사 (검색 + 페이지 읽기) ----------------
+const RESEARCH_SYSTEM = `당신은 취업 준비생을 위한 기업 조사 도우미입니다. 웹 검색과 페이지 읽기로 아래를 조사해 한국어로 정리합니다.
+1. 공식 인재상·핵심가치·일하는 방식 (회사 공식 홈페이지·채용 사이트 우선)
+2. 최근 1~2년 사업 현황과 전략 (IR 자료, 사업보고서, 공식 보도자료, 주요 기사)
+3. 채용 전형과 면접 경향 (취업 후기·면접 후기에서 반복되는 내용을 요약. 개인을 특정할 수 있는 내용이나 긴 원문은 옮기지 않음)
+4. 지원 직무와 관련된 조직·서비스
+
+형식:
+- "## 인재상·핵심가치", "## 사업 현황·전략", "## 채용·면접 경향", "## 직무 관련" 네 개의 제목 아래 "- " 항목으로 씁니다.
+- 각 항목 끝에 (출처: 사이트 이름) 을 붙입니다. 확인하지 못한 내용은 쓰지 않고, 찾지 못한 부분은 "찾지 못함"이라고 씁니다.
+- 공식 표현(인재상 문구 등)은 원문 그대로 인용합니다.`;
+
+export async function webResearch({ company, position }) {
+  const m = getModel();
+  const params = {
+    ...base(), max_tokens: 16000, output_config: { effort: 'medium' }, system: RESEARCH_SYSTEM,
+    tools: [{ type: m.searchTool, name: 'web_search', max_uses: 8 }, { type: m.fetchTool, name: 'web_fetch', max_uses: 6 }],
+    messages: [{ role: 'user', content: `기업: ${company}\n지원 직무: ${position || '(미정)'}\n이 기업을 조사해 주세요.` }],
+  };
+  let msg;
+  for (let i = 0; i < 5; i++) {
+    msg = await client().beta.messages.create(params);
+    if (msg.stop_reason !== 'pause_turn') break;
+    params.messages = [...params.messages, { role: 'assistant', content: msg.content }];
+  }
+  checkStop(msg);
+  const text = textOf(msg).trim();
+  if (!text) throw new Error('웹 조사 결과가 비어 있습니다. 잠시 뒤 다시 시도하세요.');
+  // 답변에 인용된 페이지 주소를 모아 출처 목록으로 붙인다
+  const urls = new Map();
+  for (const b of msg.content) for (const c of b.citations || []) if (c.url) urls.set(c.url, c.title || c.url);
+  const refs = [...urls].map(([u, t]) => `- ${t}: ${u}`).join('\n');
+  return refs ? `${text}\n\n## 참고한 페이지\n${refs}` : text;
+}
+
+// ---------------- 설정 대화 상자 ----------------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function openSettings(onChange) {

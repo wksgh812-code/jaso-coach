@@ -5,6 +5,8 @@ import { fileToTiles, MAX_TILES } from './tiles.js';
 import { analyzeLocally, COMPETENCY_DICT } from './engine/analyzer.js';
 import { feedbackLocally } from './engine/feedback.js';
 import { interviewLocally } from './engine/interview.js';
+import { SOURCE_TYPES, typeName, normCompany, analyzeCompanyLocally } from './engine/company.js';
+import { extractPdfText } from './pdf.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,6 +34,7 @@ function newApp() {
 const cur = () => state.apps.find((a) => a.id === state.currentId) || state.apps[0];
 
 function ensureApp() {
+  state.companies ||= [];
   if (!state.apps.length) state.apps.push(newApp());
   if (!state.apps.find((a) => a.id === state.currentId)) state.currentId = state.apps[0].id;
 }
@@ -75,6 +78,7 @@ function goto(step) {
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `step-${step}`));
   if (step === 'write') renderWriter();
   if (step === 'interview') renderInterview();
+  if (step === 'company') renderCompany();
   if (step === 'bank') renderBank();
   window.scrollTo({ top: 0 });
 }
@@ -279,12 +283,27 @@ $('#questionList').addEventListener('click', (e) => {
   const li = e.target.closest('li'); if (!li) return; currentQ = li.dataset.id; $('#versionPanel').hidden = true; renderWriter();
 });
 
+// 기업 심층 분석(3단계) 요약: 인재상·핵심가치 + 기업이 자주 쓰는 말(이 문항에 썼는지 표시)
+function companyNeeds(isOpen) {
+  const c = getCompany(); const an = c?.analysis;
+  if (!an) return `<p class="muted small nd-more">기업 분석을 하면 인재상과 기업이 자주 쓰는 말도 여기에 표시됩니다. <button class="link-btn" data-goto="company">기업 분석 ›</button></p>`;
+  const values = an.ai?.core_values?.length ? an.ai.core_values.map((v) => `<li><b>${esc(v.value)}</b> ${esc(v.meaning)}</li>`)
+    : an.local.values.map((v) => `<li>${esc(v.text)}</li>`);
+  const terms = companyTerms();
+  return `
+    <details class="sub co" data-key="cterms" ${isOpen('cterms', true)}><summary><span class="nm">🏢 기업이 자주 쓰는 말</span><span class="muted small">${terms.length}</span></summary>
+      <div class="nd-body"><div class="chips">${terms.map((t) => `<span class="chip term" data-term="${esc(t.term)}" title="${esc(t.tip)}">${esc(t.term)}</span>`).join('')}</div>
+      <p class="muted small" style="margin:6px 0 0">초록색은 이 문항에 이미 쓴 말입니다. 마우스를 올리면 뜻과 활용 팁이 보입니다.</p></div></details>
+    ${values.length ? `<details class="sub co" data-key="cvalues" ${isOpen('cvalues', false)}><summary><span class="nm">🏢 인재상·핵심가치</span><span class="muted small">${values.length}</span></summary>
+      <div class="nd-body"><ul>${values.join('')}</ul></div></details>` : ''}`;
+}
+
 // 2단계 분석 결과를 작성 화면 왼쪽(문항 아래)에 요약해서 보여 준다
 function renderNeeds() {
   const an = cur().analysis;
   const el = $('#needsView');
   if (!an) {
-    el.innerHTML = '<p class="muted small">공고를 분석하면 이 공고가 요구하는 역량이 여기에 정리됩니다. <button class="link-btn" data-goto="posting">공고 입력하기 ›</button></p>';
+    el.innerHTML = '<p class="muted small">공고를 분석하면 이 공고가 요구하는 역량이 여기에 정리됩니다. <button class="link-btn" data-goto="posting">공고 입력하기 ›</button></p>' + companyNeeds(() => '');
     return;
   }
   const open = new Set([...el.querySelectorAll('details[open]')].map((d) => d.dataset.key));
@@ -306,7 +325,8 @@ function renderNeeds() {
       </details>`).join('') || '<p class="muted small">감지된 역량이 없습니다.</p>'}
     ${sub('req', '자격 요건', an.requirements)}
     ${sub('pref', '우대 사항', an.preferred)}
-    ${sub('tips', '맞춤 작성 전략', an.writing_tips, 'ol')}`;
+    ${sub('tips', '맞춤 작성 전략', an.writing_tips, 'ol')}
+    ${companyNeeds(isOpen)}`;
   el.dataset.rendered = '1'; el.dataset.for = cur().id;
 }
 $('#needsView').addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) goto(g.dataset.goto); });
@@ -339,6 +359,7 @@ function updateCounters() {
     : `${n.toLocaleString()}자`;
   $('#countWithout').textContent = `공백 제외 ${countNoSpace(t).toLocaleString()}자`;
   $('#countBytes').textContent = `${countBytes(t).toLocaleString()} byte`;
+  document.querySelectorAll('#needsView .term').forEach((el) => el.classList.toggle('used', has(t, el.dataset.term)));
   renderCoverage(t);
 }
 
@@ -462,7 +483,7 @@ $('#feedbackBtn').addEventListener('click', async () => {
   const btn = $('#feedbackBtn'); busy(btn, true, '첨삭 중');
   try {
     if (q.answer.trim().length < 20) throw new Error('답변을 20자 이상 작성한 뒤 첨삭을 요청해 주세요.');
-    const args = { question: q.title, limit: q.limit, answer: q.answer.slice(0, 10000), analysis: cur().analysis };
+    const args = { question: q.title, limit: q.limit, answer: q.answer.slice(0, 10000), analysis: cur().analysis, companyBrief: companyBrief() };
     q.feedback = await withFallback(() => ai.feedback(args), () => feedbackLocally(args), 'AI 첨삭');
     snapshot(q, `첨삭 ${q.feedback.score}점`);
     $('#feedbackView').innerHTML = feedbackHtml(q.feedback); renderVersions(); save();
@@ -517,7 +538,7 @@ $('#interviewBtn').addEventListener('click', async () => {
   if (prev?.questions.some((q) => q.note) && !confirm('새로 생성하면 기존 질문과 답변 메모가 바뀝니다. 계속할까요?')) return;
   const btn = $('#interviewBtn'); busy(btn, true, ai.hasKey() ? 'AI가 질문을 만드는 중 (최대 1분)' : '생성 중');
   try {
-    const args = { analysis: a.analysis, questions: a.questions.slice(0, 10).map((q) => ({ title: q.title, answer: q.answer })) };
+    const args = { analysis: a.analysis, questions: a.questions.slice(0, 10).map((q) => ({ title: q.title, answer: q.answer })), companyBrief: companyBrief() };
     const d = await withFallback(() => ai.interview(args), () => interviewLocally(args), 'AI 질문 생성');
     a.interview = { ...d, at: Date.now() }; save(); renderInterview();
   } catch (e) { $('#interviewMsg').className = 'msg'; $('#interviewMsg').textContent = e.message; }
@@ -571,11 +592,308 @@ $('#deleteExpBtn').addEventListener('click', () => {
   state.experiences = state.experiences.filter((v) => v.id !== x.id); save('experiences', x.id); currentExp = null; renderBank();
 });
 
+// ================= 기업 심층 분석 =================
+const MAX_SRC_CHARS = 60000;   // 자료 하나당 저장 상한 (브라우저 저장 공간 보호)
+const typeColor = (id) => SOURCE_TYPES.find((t) => t.id === id)?.color || '#64748b';
+const typeBadge = (id) => `<span class="src-badge" style="--c:${typeColor(id)}">${esc(typeName(id))}</span>`;
+let srcMode = 'text';
+
+/** 현재 지원서의 기업명에 연결된 기업 자료 (create 이면 없을 때 만든다) */
+function getCompany(create = false) {
+  const name = (cur().company || '').trim();
+  const key = normCompany(name);
+  if (!key) return null;
+  let c = state.companies.find((x) => x.key === key);
+  if (!c && create) {
+    c = { id: uid(), key, name, sources: [], includePosting: true, analysis: null, updatedAt: Date.now() };
+    state.companies.push(c);
+  }
+  return c || null;
+}
+/** 분석에 넣을 자료: 직접 추가한 자료 + (선택) 이 지원서의 채용공고 */
+function companySources(c) {
+  const list = (c?.sources || []).filter((s) => s.include !== false && s.text?.trim());
+  if ((c?.includePosting ?? true) && cur().postingText.trim()) list.unshift({ id: 'posting', type: 'posting', title: '이 지원서의 채용공고', text: cur().postingText });
+  return list;
+}
+function srcMsg(text, warn = false) { $('#srcMsg').className = warn ? 'msg warn' : 'msg'; $('#srcMsg').textContent = text || ''; }
+
+function addSource({ type, title, text, url = '' }) {
+  if (!(cur().company || '').trim()) { srcMsg('먼저 기업명을 입력해 주세요.'); $('#cCompany').focus(); return false; }
+  const clean = String(text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (clean.length < 20) { srcMsg('자료 내용이 너무 짧습니다 (20자 이상).'); return false; }
+  const c = getCompany(true);
+  const cut = clean.length > MAX_SRC_CHARS;
+  c.sources.push({ id: uid(), type, title: title || `${typeName(type)} ${c.sources.filter((s) => s.type === type).length + 1}`, url, text: clean.slice(0, MAX_SRC_CHARS), addedAt: Date.now(), include: true });
+  c.updatedAt = Date.now();
+  save();
+  if (!store.save(state)) {   // 저장 공간 부족: 방금 넣은 자료를 되돌린다
+    c.sources.pop(); store.save(state);
+    srcMsg('브라우저 저장 공간이 부족합니다. 오래된 자료를 지우거나 PDF 쪽 범위를 줄여 주세요.'); return false;
+  }
+  $('#srcTitle').value = '';
+  srcMsg(cut ? `자료가 길어서 앞부분 ${MAX_SRC_CHARS.toLocaleString()}자만 저장했습니다.` : '', cut);
+  toast(`${typeName(type)} 자료를 추가했습니다.`);
+  renderCompany();
+  return true;
+}
+
+function renderSources() {
+  const c = getCompany();
+  $('#cCompany').value = cur().company || '';
+  $('#cIncludePosting').checked = c?.includePosting ?? true;
+  const items = [];
+  if ((c?.includePosting ?? true) && cur().postingText.trim()) items.push(`<li class="src virtual">${typeBadge('posting')}<span class="src-title">이 지원서의 채용공고</span><span class="muted small">${cur().postingText.length.toLocaleString()}자 · 자동</span></li>`);
+  for (const s of c?.sources || []) {
+    items.push(`<li class="src ${s.include === false ? 'off' : ''}" data-src="${s.id}">
+      ${typeBadge(s.type)}<span class="src-title" title="${esc(s.url || s.title)}">${esc(s.title)}</span>
+      <span class="muted small">${s.text.length.toLocaleString()}자</span>
+      <span class="src-actions">
+        <label class="inline small" title="분석에 포함"><input type="checkbox" data-src-inc ${s.include === false ? '' : 'checked'} /> 포함</label>
+        <button class="link-btn" data-src-view>보기</button>
+        <button class="link-btn danger" data-src-del>삭제</button>
+      </span>
+      <pre class="src-preview" hidden>${esc(s.text.slice(0, 1500))}${s.text.length > 1500 ? '\n…' : ''}</pre>
+    </li>`);
+  }
+  $('#sourceList').innerHTML = items.join('') || '<li class="muted small">아직 자료가 없습니다. 아래에서 취업 후기, IR 자료, 홈페이지 인재상 등을 추가하세요.</li>';
+  const used = store.usageChars();
+  $('#storageNote').textContent = `브라우저 저장 공간 사용: 약 ${(used / 1e6).toFixed(1)}MB / 5MB (ESG 커리어 맵과 함께 사용)`;
+  $('#storageNote').className = used > 4e6 ? 'msg warn' : 'muted small';
+}
+
+$('#srcType').innerHTML = SOURCE_TYPES.filter((t) => !['esg', 'web'].includes(t.id)).map((t) => `<option value="${t.id}">${t.name}</option>`).join('');
+$('#srcType').value = 'review';
+$('#cCompany').addEventListener('input', (e) => {
+  cur().company = e.target.value; $('#company').value = e.target.value; renderAppSelect(); save();
+  clearTimeout(e.target._t); e.target._t = setTimeout(renderCompany, 300);
+});
+$('#cIncludePosting').addEventListener('change', (e) => { const c = getCompany(true); if (c) { c.includePosting = e.target.checked; save(); renderSources(); } });
+document.querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => {
+  srcMode = b.dataset.mode;
+  document.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.seg-pane').forEach((p) => { p.hidden = p.dataset.pane !== srcMode; });
+  if (srcMode === 'pdf' && $('#srcType').value === 'review') $('#srcType').value = 'ir';   // PDF 는 대개 IR·사업보고서
+  srcMsg('');
+}));
+$('#sourceList').addEventListener('click', (e) => {
+  const li = e.target.closest('[data-src]'); if (!li) return;
+  const c = getCompany(); const s = c?.sources.find((x) => x.id === li.dataset.src); if (!s) return;
+  if (e.target.matches('[data-src-view]')) { const pre = li.querySelector('.src-preview'); pre.hidden = !pre.hidden; e.target.textContent = pre.hidden ? '보기' : '접기'; }
+  if (e.target.matches('[data-src-del]') && confirm(`'${s.title}' 자료를 삭제할까요?`)) { c.sources = c.sources.filter((x) => x !== s); save(); renderSources(); }
+});
+$('#sourceList').addEventListener('change', (e) => {
+  if (!e.target.matches('[data-src-inc]')) return;
+  const li = e.target.closest('[data-src]'); const s = getCompany()?.sources.find((x) => x.id === li.dataset.src);
+  if (s) { s.include = e.target.checked; li.classList.toggle('off', !s.include); save(); }
+});
+
+$('#srcAddText').addEventListener('click', () => {
+  if (addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim(), text: $('#srcText').value })) $('#srcText').value = '';
+});
+$('#srcPdf').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (f.size > 60 * 1024 * 1024) return srcMsg('PDF는 60MB 이하만 읽을 수 있습니다.');
+  const label = $('#srcPdf').parentElement; const old = label.firstChild.textContent;
+  label.firstChild.textContent = '📄 PDF 읽는 중…';
+  try {
+    const from = Number($('#pdfFrom').value) || 1, to = Number($('#pdfTo').value) || Infinity;
+    const r = await extractPdfText(f, { from, to, onProgress: (i, n) => { label.firstChild.textContent = `📄 PDF 읽는 중… ${i}/${n}쪽`; } });
+    if (r.text.replace(/\s/g, '').length < 50) {
+      srcMsg('글자를 거의 찾지 못했습니다. 스캔본(이미지) PDF라면 쪽을 캡처해 "이미지 (AI)"로 올려 주세요.', true);
+    } else if (addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || `${f.name.replace(/\.pdf$/i, '')} (${r.from}–${r.to}쪽 / 전체 ${r.pages}쪽)`, text: r.text })) {
+      $('#pdfFrom').value = ''; $('#pdfTo').value = '';
+    }
+  } catch (err) { console.error(err); srcMsg('PDF를 읽지 못했습니다. 암호가 걸린 파일인지 확인해 주세요.'); }
+  finally { label.firstChild.textContent = old; }
+});
+$('#srcAddUrl').addEventListener('click', async () => {
+  const url = $('#srcUrl').value.trim();
+  if (!/^https?:\/\//.test(url)) return srcMsg('http:// 또는 https:// 로 시작하는 주소를 입력하세요.');
+  if (!ai.hasKey()) return srcMsg('URL 읽기는 "AI 설정"에서 키를 입력해야 쓸 수 있습니다. 키가 없으면 내용을 복사해 "텍스트"로 붙여넣어 주세요.', true);
+  const btn = $('#srcAddUrl'); busy(btn, true, 'AI가 페이지를 읽는 중');
+  try {
+    const d = await ai.fetchPosting(url);
+    if (!d.text) throw new Error('본문이 이미지로 되어 있습니다. 캡처해서 "이미지 (AI)"로 올려 주세요.');
+    if (addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || url.replace(/^https?:\/\//, '').slice(0, 50), text: d.text, url })) $('#srcUrl').value = '';
+  } catch (err) { srcMsg(ai.errorMessage(err)); }
+  finally { busy(btn, false); }
+});
+$('#srcImg').addEventListener('change', async (e) => {
+  const files = [...e.target.files].slice(0, 5); e.target.value = '';
+  if (!files.length) return;
+  if (!ai.hasKey()) return srcMsg('이미지 글자 읽기는 "AI 설정"에서 키를 입력해야 쓸 수 있습니다.', true);
+  const label = $('#srcImg').parentElement; const old = label.firstChild.textContent;
+  label.firstChild.textContent = '🖼 AI가 이미지를 읽는 중…';
+  try {
+    const tiles = (await Promise.all(files.map(fileToTiles))).flat().slice(0, MAX_TILES);
+    addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || files[0].name, text: await ai.ocr(tiles) });
+  } catch (err) { srcMsg(ai.errorMessage(err)); }
+  finally { label.firstChild.textContent = old; }
+});
+$('#esgSrcBtn').addEventListener('click', async () => {
+  const name = (cur().company || '').trim();
+  if (!name) return srcMsg('먼저 기업명을 입력해 주세요.');
+  if (getCompany()?.sources.some((s) => s.type === 'esg')) return srcMsg('이미 가져온 사회공헌 자료가 있습니다.', true);
+  const btn = $('#esgSrcBtn'); busy(btn, true, '찾는 중');
+  try {
+    const r = await store.esgPrograms(name, normCompany);
+    if (!r) srcMsg(`ESG 커리어 맵의 사회공헌백서 자료에 '${name}'이(가) 없습니다. 공식 기업명(예: 삼성전자, 한국전력공사)으로 입력했는지 확인해 주세요.`, true);
+    else addSource({ type: 'esg', title: `${r.org} 사회공헌 프로그램 ${r.count}건 (사회공헌백서)`, text: r.text });
+  } catch (err) { srcMsg(`${err.message} ESG 커리어 맵이 같은 주소(wksgh812-code.github.io)에 배포되어 있어야 합니다.`); }
+  finally { busy(btn, false); }
+});
+$('#webResearchBtn').addEventListener('click', async () => {
+  const name = (cur().company || '').trim();
+  if (!name) return srcMsg('먼저 기업명을 입력해 주세요.');
+  if (!ai.hasKey()) return srcMsg('AI 웹 조사는 "AI 설정"에서 키를 입력해야 쓸 수 있습니다.', true);
+  const btn = $('#webResearchBtn'); busy(btn, true, 'AI가 웹을 조사하는 중 (1~3분)');
+  try {
+    const text = await ai.webResearch({ company: name, position: cur().position });
+    addSource({ type: 'web', title: `AI 웹 조사 (${new Date().toLocaleDateString('ko-KR')})`, text });
+  } catch (err) { srcMsg(ai.errorMessage(err)); }
+  finally { busy(btn, false); }
+});
+
+$('#companyAnalyzeBtn').addEventListener('click', async () => {
+  const name = (cur().company || '').trim();
+  if (!name) { $('#companyMsg').textContent = '먼저 기업명을 입력해 주세요.'; return $('#cCompany').focus(); }
+  const c = getCompany(true);
+  const sources = companySources(c);
+  if (!sources.length) { $('#companyMsg').textContent = '분석할 자료가 없습니다. 왼쪽에서 자료를 추가해 주세요.'; return; }
+  const btn = $('#companyAnalyzeBtn');
+  const useAi = ai.hasKey() && !$('#cForceLocal').checked;
+  busy(btn, true, useAi ? 'AI가 자료를 읽는 중 (1~2분)' : '분석 중');
+  $('#companyMsg').textContent = '';
+  try {
+    const local = analyzeCompanyLocally({ company: name, sources });
+    let aiRes = null, warning = '';
+    if (useAi) {
+      try { aiRes = await ai.companyAnalyze({ company: name, position: cur().position, sources, typeName, words: local.words }); }
+      catch (err) { console.error(err); warning = `AI 분석 실패: ${ai.errorMessage(err)} — 기본 분석 결과만 보여드립니다.`; }
+    }
+    c.analysis = { at: Date.now(), local, ai: aiRes, warning, sourceIds: sources.map((s) => s.id) };
+    save(); renderCompanyResult();
+  } finally { busy(btn, false); }
+});
+
+function bars(list, max) {
+  return list.map((w) => `
+    <div class="wbar"><span class="w">${esc(w.word)}</span>
+      <span class="track">${Object.entries(w.types).map(([t, n]) => `<span class="seg" style="width:${(w.score / max) * (n / w.count) * 100}%;background:${typeColor(t)}" title="${esc(typeName(t))} ${n}회"></span>`).join('')}</span>
+      <span class="n">${w.count}</span></div>`).join('');
+}
+function renderCompanyResult() {
+  const c = getCompany();
+  const box = $('#companyResult');
+  $('#cTitle').textContent = c ? `${c.name} 심층 분석` : '기업 심층 분석';
+  const an = c?.analysis;
+  if (!an) { box.innerHTML = '<div class="card empty">자료를 모은 뒤 "분석하기"를 누르세요. 자료 종류가 다양할수록(공고 + 후기 + IR + 홈페이지) 정확해집니다.</div>'; return; }
+  const { local, ai: A } = an;
+  const words = local.words;
+  const max = words.overall[0]?.score || 1;
+  const legend = local.sourceSummary.map((s) => `<span class="legend"><i style="background:${typeColor(s.type)}"></i>${esc(typeName(s.type))} ${s.count}개 · ${s.chars.toLocaleString()}자</span>`).join('');
+  const ul = (arr, f) => arr?.length ? `<ul>${arr.map(f).join('')}</ul>` : '<p class="muted small">자료에서 찾지 못했습니다.</p>';
+  const stale = companySources(c).map((s) => s.id).join() !== (an.sourceIds || []).join();
+
+  const compAi = A ? A.competencies.map((x, i) => `
+    <div class="comp ${esc(x.importance)}">
+      <div class="comp-head"><strong>${i + 1}. ${esc(x.name)}</strong><span class="imp ${esc(x.importance)}">${IMP_LABEL[x.importance] || ''}</span></div>
+      <p class="how">${esc(x.why)}</p>
+      ${x.evidence.map((e) => `<div class="evidence"><span class="src-tag">${esc(e.source)}</span> “${esc(e.quote)}”</div>`).join('')}
+      <p class="how">💡 ${esc(x.how_to_show)}</p>
+    </div>`).join('') : '';
+  const types = local.matrix.types;
+  const cellMax = Math.max(1, ...local.matrix.rows.flatMap((r) => Object.values(r.byType)));
+  const matrix = local.matrix.rows.length ? `
+    <div class="table-wrap"><table class="matrix">
+      <thead><tr><th>역량</th>${types.map((t) => `<th><span class="dot" style="background:${typeColor(t)}"></span>${esc(typeName(t))}</th>`).join('')}<th>자료 수</th></tr></thead>
+      <tbody>${local.matrix.rows.slice(0, 10).map((r) => `<tr><td title="${esc(r.how_to_show)}">${esc(r.name)}</td>${types.map((t) => {
+        const n = r.byType[t] || 0;
+        return `<td class="cell" style="--a:${n ? 0.12 + 0.6 * (n / cellMax) : 0}">${n || ''}</td>`;
+      }).join('')}<td class="num">${r.spread}/${types.length}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted small">역량 관련 표현을 찾지 못했습니다.</p>';
+
+  const valuesHtml = A?.core_values?.length
+    ? ul(A.core_values, (v) => `<li><b>${esc(v.value)}</b> — ${esc(v.meaning)} <span class="src-tag">${esc(v.source)}</span></li>`)
+    : ul(local.values, (v) => `<li>${typeBadge(v.type)} ${esc(v.text)}</li>`);
+
+  box.innerHTML = `
+    ${an.warning ? `<p class="msg warn">${esc(an.warning)}</p>` : ''}
+    ${stale ? '<p class="msg warn">분석 뒤에 자료가 바뀌었습니다. 다시 분석하면 반영됩니다.</p>' : ''}
+    <div class="card">
+      <div class="summary-head"><div class="legends">${legend}</div><span class="badge ${A ? 'ai' : 'local'}">${A ? 'AI 분석' : '기본 분석'} · ${fmtTime(an.at)}</span></div>
+      ${A?.summary ? `<p class="lead">${esc(A.summary)}</p>` : ''}
+      ${A?.cut ? '<p class="muted small">자료가 많아 일부(자료당 4만 자, 합계 15만 자까지)만 AI에 보냈습니다.</p>' : ''}
+      ${!A ? '<p class="muted small">AI 설정을 하면 역량별 이유·근거 해석, 기업 언어 활용법, 사업 포인트, 면접 경향, 지원동기 소재가 추가됩니다.</p>' : ''}
+    </div>
+
+    <h3 class="section-title">기업이 요구하는 역량</h3>
+    ${A ? `<div class="comp-grid">${compAi}</div>` : ''}
+    <div class="card"><h3>자료별 역량 언급 <span class="muted small">여러 자료에서 공통으로 나올수록 위에 표시</span></h3>${matrix}</div>
+
+    <h3 class="section-title">기업이 자주 쓰는 말</h3>
+    <div class="two-col">
+      <div class="card"><h3>전체 자료 상위 단어</h3><p class="muted small">자료 종류마다 같은 비중으로 계산해, 긴 자료 하나가 결과를 덮지 않게 했습니다. 숫자는 실제 등장 횟수, 막대 색은 자료 종류입니다.</p><div class="legends small">${legend}</div><div class="wbars">${bars(words.overall.slice(0, 25), max) || '<p class="muted small">단어가 충분하지 않습니다.</p>'}</div></div>
+      <div>
+        <div class="card"><h3>여러 자료에 공통으로 나온 말</h3><p class="muted small">공고·후기·IR·홈페이지에 고르게 나오는 말은 그 회사의 ‘공식 언어’일 가능성이 높습니다.</p>
+          <div class="chips">${words.shared.map((w) => `<span class="chip" title="${Object.entries(w.types).map(([t, n]) => `${typeName(t)} ${n}`).join(', ')}">${esc(w.word)} <small>${Object.keys(w.types).length}종</small></span>`).join('') || '<span class="muted small">자료 종류가 2가지 이상이어야 표시됩니다.</span>'}</div></div>
+        <div class="card"><h3>자주 나온 표현</h3><div class="chips">${words.phrases.map((p) => `<span class="chip">${esc(p.phrase)} <small>${p.count}</small></span>`).join('') || '<span class="muted small">반복된 표현이 없습니다.</span>'}</div></div>
+        <div class="card"><h3>자료별 상위 단어</h3><div class="per-type">${Object.entries(words.perType).map(([t, list]) => `<div>${typeBadge(t)}<div class="chips">${list.slice(0, 10).map((w) => `<span class="chip">${esc(w.word)} <small>${w.count}</small></span>`).join('')}</div></div>`).join('')}</div></div>
+      </div>
+    </div>
+    ${A?.company_language?.length ? `<div class="card"><h3>기업 언어를 자소서에 쓰는 법</h3><div class="table-wrap"><table class="lang">
+      <thead><tr><th>표현</th><th>회사가 쓰는 뜻</th><th>자소서 활용 팁</th></tr></thead>
+      <tbody>${A.company_language.map((l) => `<tr><td><b>${esc(l.term)}</b></td><td>${esc(l.meaning)}</td><td>${esc(l.usage_tip)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+
+    <div class="two-col">
+      <div class="card"><h3>인재상·핵심가치</h3>${valuesHtml}</div>
+      ${A ? `<div class="card"><h3>사업 현황·전략 <span class="muted small">지원동기 소재</span></h3>${ul(A.business_points, (b) => `<li>${esc(b.point)} <span class="src-tag">${esc(b.source)}</span></li>`)}</div>` : ''}
+    </div>
+    ${A ? `<div class="two-col">
+      <div class="card"><h3>채용·면접 경향 <span class="muted small">후기 기반</span></h3>${ul(A.hiring_insights, (h) => `<li>${esc(h.insight)} <span class="src-tag">${esc(h.source)}</span></li>`)}</div>
+      <div class="card"><h3>지원동기·포부 소재</h3>${ul(A.motivation_hooks, (m) => `<li>${esc(m)}</li>`)}
+        ${A.cautions?.length ? `<h4>주의할 점</h4>${ul(A.cautions, (m) => `<li>${esc(m)}</li>`)}` : ''}</div>
+    </div>` : ''}
+    <div class="actions end"><button class="btn primary" data-goto2="write">이 분석을 보며 자소서 쓰기 →</button></div>`;
+}
+$('#companyResult').addEventListener('click', (e) => { const g = e.target.closest('[data-goto2]'); if (g) goto(g.dataset.goto2); });
+
+function renderCompany() { renderSources(); renderCompanyResult(); }
+
+/** AI 첨삭·면접 질문에 함께 보낼 기업 분석 요약 */
+function companyBrief() {
+  const an = getCompany()?.analysis; if (!an) return '';
+  const A = an.ai, L = an.local;
+  const lines = [];
+  if (A) {
+    lines.push(`요약: ${A.summary}`);
+    lines.push(`핵심가치·인재상: ${A.core_values.map((v) => `${v.value}(${v.meaning})`).join('; ')}`);
+    lines.push(`기업이 자주 쓰는 말: ${A.company_language.map((l) => l.term).join(', ')}`);
+    lines.push(`요구 역량: ${A.competencies.map((c) => c.name).join(', ')}`);
+    if (A.business_points.length) lines.push(`사업 포인트: ${A.business_points.map((b) => b.point).join('; ')}`);
+    if (A.hiring_insights.length) lines.push(`면접 경향(후기): ${A.hiring_insights.map((h) => h.insight).join('; ')}`);
+  } else {
+    lines.push(`자주 쓰는 말: ${(L.words.shared.length ? L.words.shared : L.words.overall).slice(0, 15).map((w) => w.word).join(', ')}`);
+    if (L.values.length) lines.push(`인재상·가치 관련 문장: ${L.values.map((v) => v.text).join(' | ')}`);
+    lines.push(`자료에서 많이 언급된 역량: ${L.matrix.rows.slice(0, 6).map((r) => r.name).join(', ')}`);
+  }
+  return lines.join('\n').slice(0, 3000);
+}
+/** 작성 화면에 보여 줄 '기업이 자주 쓰는 말' */
+function companyTerms() {
+  const an = getCompany()?.analysis; if (!an) return [];
+  if (an.ai?.company_language?.length) return an.ai.company_language.map((l) => ({ term: l.term, tip: `${l.meaning} — ${l.usage_tip}` }));
+  const w = an.local.words;
+  return (w.shared.length ? w.shared : w.overall).slice(0, 15).map((x) => ({ term: x.word, tip: `${x.count}회 등장` }));
+}
+
 // ================= 시작 =================
 function renderAll() {
   renderAppSelect(); renderPosting(); renderAnalysis(); renderWriter();
   if ($('#step-interview').classList.contains('active')) renderInterview();
   if ($('#step-bank').classList.contains('active')) renderBank();
+  if ($('#step-company').classList.contains('active')) renderCompany();
 }
 
 state = store.load();
