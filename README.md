@@ -1,3 +1,7 @@
+> **이 사이트는 [jinromap](https://wksgh812-code.github.io/esg-career-map/coach/)의 "자소서 코치" 메뉴로 옮겼습니다.**
+> 코드는 [wksgh812-code/esg-career-map](https://github.com/wksgh812-code/esg-career-map)의 `coach/` 폴더에서 이어서 관리합니다.
+> 이 저장소의 `index.html`은 새 주소로 자동 이동하는 페이지이고, 나머지 파일은 옮기기 전 마지막 버전(v2.3)입니다.
+
 # 자소서 코치
 
 채용공고를 분석해 **기업이 요구하는 역량**을 보여 주고, 그 역량 체크리스트를 옆에 띄워 둔 채 **자기소개서를 작성·첨삭**하는 개인용 정적 웹사이트입니다.
