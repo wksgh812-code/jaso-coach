@@ -189,10 +189,32 @@ export function formatBytes(n) {
 /** ESG 커리어 맵에 정리한 경험을 이 사이트의 경험 은행 형식으로 변환 (아직 가져오지 않은 것만) */
 const ESG_COMP = { problem: '문제해결력', collab: '협업/팀워크', lead: '리더십/주도성', plan: '창의성/기획력', data: '분석력/데이터',
   drive: '책임감/성실성', creative: '창의성/기획력', resp: '책임감/성실성', challenge: '도전정신', customer: '고객지향', global: '글로벌 역량', esg: 'ESG·사회적 가치' };
-export function esgExperiences(existing = []) {
-  let p;
-  try { p = JSON.parse(localStorage.getItem(ESG_KEY) || 'null'); } catch { return []; }
-  if (!p || !Array.isArray(p.experiences)) return [];
+/** ESG 커리어 맵의 경험 데이터 읽기: 그쪽 IndexedDB(없으면 예전 localStorage) 중 가장 최신 것.
+ *  ESG 쪽 DB 가 아직 없으면 만들지 않고 그냥 돌아온다(빈 DB 를 만들면 ESG 커리어 맵이 저장소를 못 찾는다). */
+async function readEsgProfile() {
+  const ok = (p) => p && Array.isArray(p.experiences);
+  const fromIdb = await new Promise((resolve) => {
+    let req;
+    try { req = indexedDB.open('esg-career-map'); } catch { return resolve(null); }
+    req.onupgradeneeded = () => req.transaction.abort();   // DB 가 없다는 뜻: 만들지 않고 취소
+    req.onerror = () => resolve(null);
+    req.onsuccess = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('kv')) { db.close(); return resolve(null); }
+      const t = db.transaction('kv'); const g = t.objectStore('kv').get('profile');
+      t.oncomplete = () => { db.close(); resolve(g.result || null); };
+      t.onerror = () => { db.close(); resolve(null); };
+    };
+  });
+  const list = [fromIdb, readLS('ecm-profile-pending'), readLS(ESG_KEY)].filter(ok);
+  list.sort((x, y) => (Date.parse(y.updatedAt || 0) || 0) - (Date.parse(x.updatedAt || 0) || 0));
+  return list[0] || null;
+}
+
+/** ESG 커리어 맵에 정리한 경험을 이 사이트의 경험 은행 형식으로 변환 (아직 가져오지 않은 것만) */
+export async function esgExperiences(existing = []) {
+  const p = await readEsgProfile();
+  if (!p) return [];
   const have = new Set(existing.map((x) => x.esgId).filter(Boolean));
   return p.experiences.filter((e) => !e.example && !have.has(e.id)).map((e) => ({
     id: 'esg_' + e.id, esgId: e.id,

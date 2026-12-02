@@ -624,8 +624,8 @@ $('#eComps').addEventListener('click', (e) => {
   x.competencies = x.competencies.includes(c) ? x.competencies.filter((v) => v !== c) : [...x.competencies, c];
   e.target.classList.toggle('on'); save('experiences', x.id);
 });
-$('#importEsgBtn').addEventListener('click', () => {
-  const list = store.esgExperiences(state.experiences);
+$('#importEsgBtn').addEventListener('click', async () => {
+  const list = await store.esgExperiences(state.experiences);
   if (!list.length) return toast('가져올 경험이 없습니다. ESG 커리어 맵의 "경험 키워드"에 정리한 경험을 가져옵니다(이미 가져온 것·예시 제외).');
   if (!confirm(`ESG 커리어 맵에 정리한 경험 ${list.length}개를 경험 은행으로 가져올까요?`)) return;
   state.experiences.unshift(...list); currentExp = list[0].id; save('experiences'); renderBank();
