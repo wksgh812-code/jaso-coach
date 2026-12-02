@@ -137,7 +137,7 @@
                 <label>시작 쪽<input id="pdfFrom" type="number" min="1" placeholder="1" /></label>
                 <label>끝 쪽<input id="pdfTo" type="number" min="1" placeholder="끝까지" /></label>
               </div>
-              <p class="muted small">IR 자료·사업보고서처럼 긴 파일은 필요한 쪽만 고르세요. 글자는 이 브라우저 안에서만 추출됩니다.</p>
+              <p class="muted small">글자는 이 브라우저 안에서만 추출되고 파일은 어디에도 올라가지 않습니다. 쪽 범위를 비우면 전체를 읽습니다. (AI 분석에는 자료마다 앞부분 4만 자까지 보냅니다)</p>
             </div>
             <div class="seg-pane" data-pane="url" hidden>
               <input id="srcUrl" placeholder="https:// 홈페이지 인재상 페이지, 기사 등" />
@@ -292,7 +292,12 @@
   <!-- 백업·복원 -->
   <dialog id="backupDialog">
     <h2>백업·복원</h2>
-    <p class="muted small">지원서·자소서·면접 메모·경험 은행은 <b>이 브라우저에만</b> 저장됩니다. 다른 기기로 옮기거나 브라우저 기록을 지우기 전에 백업 파일을 받아 두세요.</p>
+    <p class="muted small">지원서·자소서·면접 메모·경험 은행·기업 자료는 <b>이 브라우저에만</b> 저장됩니다. 다른 기기로 옮기거나 브라우저 기록·사이트 데이터를 지우기 전에 백업 파일을 받아 두세요. 백업 파일에는 기업 자료 본문까지 모두 들어가고, AI 키는 들어가지 않습니다.</p>
+    <div class="storage-box">
+      <p id="storageInfo" class="small">저장 공간 확인 중…</p>
+      <button id="persistBtn" class="btn ghost" hidden>영구 저장 켜기</button>
+      <p class="muted small">영구 저장을 켜면 디스크가 부족할 때도 브라우저가 이 사이트 데이터를 자동으로 지우지 않습니다. 아이폰·맥 사파리는 <b>홈 화면에 추가</b>해서 쓰면 오래 열지 않아도 지워지지 않습니다.</p>
+    </div>
     <div class="url-row">
       <button id="backupSave" class="btn primary">백업 파일 받기</button>
       <label class="btn file-btn">백업 파일로 복원<input id="backupFile" type="file" accept="application/json,.json" hidden /></label>

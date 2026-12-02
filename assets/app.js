@@ -20,7 +20,7 @@ const PRESETS = [
 const fmtTime = (t) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 // ================= 상태 =================
-let state = { apps: [], currentId: null, experiences: [] };
+let state = { apps: [], currentId: null, experiences: [], companies: [] };
 const COMPETENCIES = COMPETENCY_DICT.map((c) => c.name);
 let currentQ = null;
 let currentExp = null;
@@ -46,15 +46,32 @@ function save(kind = 'apps', id = state.currentId) {
   if (kind === 'apps') { const a = state.apps.find((x) => x.id === id); if (a) a.updatedAt = Date.now(); }
   clearTimeout(saveTimer);
   setSaveState('저장 중…');
-  saveTimer = setTimeout(flush, 300);
+  saveTimer = setTimeout(() => { saveTimer = null; flush(); }, 300);
 }
+// 저장은 IndexedDB 에 비동기로 한다. 저장이 끝나기 전에 바뀐 내용이 있으면 끝난 뒤 한 번 더 저장한다.
+let unsaved = false, saving = null;
 function flush() {
-  clearTimeout(saveTimer);
-  setSaveState(store.save(state) ? '저장됨 · 이 브라우저' : '저장 실패(브라우저 저장소 사용 불가)');
+  clearTimeout(saveTimer); saveTimer = null;
+  unsaved = true;
+  if (saving) return saving;
+  saving = (async () => {
+    while (unsaved) {
+      unsaved = false;
+      try { await store.saveProfile(state); setSaveState('저장됨 · 이 브라우저'); }
+      catch (e) { console.error(e); setSaveState('저장 실패 — 백업 파일을 받아 두세요'); toast('저장하지 못했습니다: ' + (e?.message || e)); break; }
+    }
+    saving = null;
+  })();
+  return saving;
 }
-// 탭을 닫거나 새로고침할 때 대기 중인 저장을 즉시 반영
-window.addEventListener('pagehide', flush);
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+// 탭을 닫거나 새로고침할 때: 비동기 저장이 끝나지 못할 수 있으니 작은 사본을 동기로 남겨 둔다(다음에 열 때 반영)
+function flushOnHide() {
+  if (!(unsaved || saving || saveTimer)) return;   // 저장할 것이 없으면 아무것도 하지 않는다
+  store.savePendingSync(state);
+  flush();
+}
+window.addEventListener('pagehide', flushOnHide);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushOnHide(); });
 
 // ================= 공통 =================
 function toast(msg) {
@@ -94,19 +111,46 @@ function renderAiBtn() {
 }
 $('#aiBtn').addEventListener('click', () => ai.openSettings(renderAiBtn));
 
+const counts = () => `지원서 ${state.apps.length}개, 경험 ${state.experiences.length}개, 기업 자료 ${state.companies.reduce((n, c) => n + (c.sources?.length || 0), 0)}개`;
+async function renderStorage() {
+  const info = await store.storageInfo();
+  const where = info.backend === 'idb' ? '브라우저 저장소(IndexedDB)' : '브라우저 기본 저장소(localStorage, 약 5MB)';
+  // 브라우저의 사용량 추정치는 늦게 갱신되므로, 저장한 글자 수를 직접 센다
+  let chars = JSON.stringify(state).length;
+  for (const t of textCache.values()) chars += t.length;
+  const size = `저장한 데이터 약 ${chars.toLocaleString()}자${info.quota ? ` · 쓸 수 있는 공간 약 ${store.formatBytes(info.quota)}` : ''}`;
+  $('#storageInfo').innerHTML = `${esc(where)} · ${esc(size)}<br>영구 저장: <b>${info.persisted ? '켜짐 — 디스크가 부족해도 브라우저가 자동으로 지우지 않습니다' : '꺼짐'}</b>`;
+  $('#persistBtn').hidden = info.persisted || !navigator.storage?.persist;
+  // 기업 분석 화면의 작은 안내
+  const note = $('#storageNote');
+  if (note) { note.textContent = `${size} · 영구 저장 ${info.persisted ? '켜짐' : '꺼짐'}`; note.className = info.backend === 'local' ? 'msg warn' : 'muted small'; }
+  return info;
+}
 $('#backupBtn').addEventListener('click', () => {
-  $('#backupMsg').textContent = `현재 지원서 ${state.apps.length}개, 경험 ${state.experiences.length}개`;
+  $('#backupMsg').textContent = `현재 ${counts()}`;
+  renderStorage();
   $('#backupDialog').showModal();
 });
 $('#backupClose').addEventListener('click', () => $('#backupDialog').close());
-$('#backupSave').addEventListener('click', () => { flush(); store.downloadFile(`jaso-coach-backup-${new Date().toISOString().slice(0, 10)}.json`, store.exportJSON(state)); });
+$('#persistBtn').addEventListener('click', async () => {
+  const ok = await store.requestPersist();
+  await renderStorage();
+  toast(ok ? '영구 저장이 켜졌습니다.' : '브라우저가 아직 허용하지 않았습니다. 사이트를 자주 쓰거나 홈 화면에 추가하면 허용되는 경우가 많습니다.');
+});
+$('#backupSave').addEventListener('click', async () => {
+  await flush();
+  store.downloadFile(`jaso-coach-backup-${new Date().toISOString().slice(0, 10)}.json`, store.exportJSON(state, textCache));
+});
 $('#backupFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const next = store.importJSON(await f.text());
-    if (!confirm(`백업 파일(지원서 ${next.apps.length}개, 경험 ${next.experiences.length}개)로 현재 데이터를 바꿀까요?`)) return;
-    state = next; ensureApp(); currentQ = null; currentExp = null; flush(); renderAll();
-    $('#backupMsg').textContent = `복원했습니다: 지원서 ${state.apps.length}개, 경험 ${state.experiences.length}개`;
+    const n = next.state;
+    if (!confirm(`백업 파일(지원서 ${n.apps.length}개, 경험 ${n.experiences.length}개, 기업 자료 ${next.texts.size}개)로 현재 데이터를 바꿀까요?`)) return;
+    await store.replaceAll(n, next.texts);
+    state = n; textCache = next.texts; ensureApp(); currentQ = null; currentExp = null; renderAll();
+    $('#backupMsg').textContent = `복원했습니다: ${counts()}`;
+    renderStorage();
   } catch (err) { $('#backupMsg').textContent = '복원하지 못했습니다. ' + err.message; }
 });
 
@@ -593,7 +637,9 @@ $('#deleteExpBtn').addEventListener('click', () => {
 });
 
 // ================= 기업 심층 분석 =================
-const MAX_SRC_CHARS = 60000;   // 자료 하나당 저장 상한 (브라우저 저장 공간 보호)
+const MAX_SRC_CHARS = 1_000_000;   // 자료 하나당 상한 (IndexedDB 라 넉넉함. 책 한 권 분량)
+let textCache = new Map();         // 자료 id → 본문 (IndexedDB 에서 불러와 메모리에 둔다)
+const srcText = (s) => textCache.get(s.id) || '';
 const typeColor = (id) => SOURCE_TYPES.find((t) => t.id === id)?.color || '#64748b';
 const typeBadge = (id) => `<span class="src-badge" style="--c:${typeColor(id)}">${esc(typeName(id))}</span>`;
 let srcMode = 'text';
@@ -612,26 +658,35 @@ function getCompany(create = false) {
 }
 /** 분석에 넣을 자료: 직접 추가한 자료 + (선택) 이 지원서의 채용공고 */
 function companySources(c) {
-  const list = (c?.sources || []).filter((s) => s.include !== false && s.text?.trim());
+  const list = (c?.sources || []).filter((s) => s.include !== false && srcText(s).trim()).map((s) => ({ ...s, text: srcText(s) }));
   if ((c?.includePosting ?? true) && cur().postingText.trim()) list.unshift({ id: 'posting', type: 'posting', title: '이 지원서의 채용공고', text: cur().postingText });
   return list;
 }
 function srcMsg(text, warn = false) { $('#srcMsg').className = warn ? 'msg warn' : 'msg'; $('#srcMsg').textContent = text || ''; }
 
-function addSource({ type, title, text, url = '' }) {
+let persistAsked = false;
+async function addSource({ type, title, text, url = '' }) {
   if (!(cur().company || '').trim()) { srcMsg('먼저 기업명을 입력해 주세요.'); $('#cCompany').focus(); return false; }
   const clean = String(text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
   if (clean.length < 20) { srcMsg('자료 내용이 너무 짧습니다 (20자 이상).'); return false; }
   const c = getCompany(true);
   const cut = clean.length > MAX_SRC_CHARS;
-  c.sources.push({ id: uid(), type, title: title || `${typeName(type)} ${c.sources.filter((s) => s.type === type).length + 1}`, url, text: clean.slice(0, MAX_SRC_CHARS), addedAt: Date.now(), include: true });
-  c.updatedAt = Date.now();
-  save();
-  if (!store.save(state)) {   // 저장 공간 부족: 방금 넣은 자료를 되돌린다
-    c.sources.pop(); store.save(state);
-    srcMsg('브라우저 저장 공간이 부족합니다. 오래된 자료를 지우거나 PDF 쪽 범위를 줄여 주세요.'); return false;
+  const body = clean.slice(0, MAX_SRC_CHARS);
+  const id = uid();
+  const titleBox = $('#srcTitle'); const typedTitle = titleBox.value;
+  titleBox.value = '';   // 저장이 끝나기 전에 다음 자료를 입력해도 지워지지 않도록 바로 비운다
+  try { await store.putText(id, body); }   // 본문을 먼저 디스크에 쓴 뒤 목록에 넣는다
+  catch (e) {
+    console.error(e);
+    if (!titleBox.value) titleBox.value = typedTitle;
+    srcMsg('저장 공간이 부족해 자료를 저장하지 못했습니다. 오래된 자료를 지우거나 백업 후 정리해 주세요.'); return false;
   }
-  $('#srcTitle').value = '';
+  textCache.set(id, body);
+  c.sources.push({ id, type, title: title || `${typeName(type)} ${c.sources.filter((s) => s.type === type).length + 1}`, url, chars: body.length, addedAt: Date.now(), include: true });
+  c.updatedAt = Date.now();
+  await flush();
+  // 큰 자료를 넣기 시작하면 브라우저에 '영구 저장'을 한 번 요청 (사용자 동작 직후라 허용되기 쉽다)
+  if (!persistAsked) { persistAsked = true; store.requestPersist().then(() => renderStorage()); }
   srcMsg(cut ? `자료가 길어서 앞부분 ${MAX_SRC_CHARS.toLocaleString()}자만 저장했습니다.` : '', cut);
   toast(`${typeName(type)} 자료를 추가했습니다.`);
   renderCompany();
@@ -647,19 +702,17 @@ function renderSources() {
   for (const s of c?.sources || []) {
     items.push(`<li class="src ${s.include === false ? 'off' : ''}" data-src="${s.id}">
       ${typeBadge(s.type)}<span class="src-title" title="${esc(s.url || s.title)}">${esc(s.title)}</span>
-      <span class="muted small">${s.text.length.toLocaleString()}자</span>
+      <span class="muted small">${(s.chars ?? srcText(s).length).toLocaleString()}자</span>
       <span class="src-actions">
         <label class="inline small" title="분석에 포함"><input type="checkbox" data-src-inc ${s.include === false ? '' : 'checked'} /> 포함</label>
         <button class="link-btn" data-src-view>보기</button>
         <button class="link-btn danger" data-src-del>삭제</button>
       </span>
-      <pre class="src-preview" hidden>${esc(s.text.slice(0, 1500))}${s.text.length > 1500 ? '\n…' : ''}</pre>
+      <pre class="src-preview" hidden>${esc(srcText(s).slice(0, 1500))}${srcText(s).length > 1500 ? '\n…' : ''}</pre>
     </li>`);
   }
   $('#sourceList').innerHTML = items.join('') || '<li class="muted small">아직 자료가 없습니다. 아래에서 취업 후기, IR 자료, 홈페이지 인재상 등을 추가하세요.</li>';
-  const used = store.usageChars();
-  $('#storageNote').textContent = `브라우저 저장 공간 사용: 약 ${(used / 1e6).toFixed(1)}MB / 5MB (ESG 커리어 맵과 함께 사용)`;
-  $('#storageNote').className = used > 4e6 ? 'msg warn' : 'muted small';
+  renderStorage();
 }
 
 $('#srcType').innerHTML = SOURCE_TYPES.filter((t) => !['esg', 'web'].includes(t.id)).map((t) => `<option value="${t.id}">${t.name}</option>`).join('');
@@ -680,7 +733,10 @@ $('#sourceList').addEventListener('click', (e) => {
   const li = e.target.closest('[data-src]'); if (!li) return;
   const c = getCompany(); const s = c?.sources.find((x) => x.id === li.dataset.src); if (!s) return;
   if (e.target.matches('[data-src-view]')) { const pre = li.querySelector('.src-preview'); pre.hidden = !pre.hidden; e.target.textContent = pre.hidden ? '보기' : '접기'; }
-  if (e.target.matches('[data-src-del]') && confirm(`'${s.title}' 자료를 삭제할까요?`)) { c.sources = c.sources.filter((x) => x !== s); save(); renderSources(); }
+  if (e.target.matches('[data-src-del]') && confirm(`'${s.title}' 자료를 삭제할까요?`)) {
+    c.sources = c.sources.filter((x) => x !== s); save(); renderSources();
+    store.deleteText(s.id).then(() => textCache.delete(s.id)).catch(console.error);
+  }
 });
 $('#sourceList').addEventListener('change', (e) => {
   if (!e.target.matches('[data-src-inc]')) return;
@@ -688,8 +744,10 @@ $('#sourceList').addEventListener('change', (e) => {
   if (s) { s.include = e.target.checked; li.classList.toggle('off', !s.include); save(); }
 });
 
-$('#srcAddText').addEventListener('click', () => {
-  if (addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim(), text: $('#srcText').value })) $('#srcText').value = '';
+$('#srcAddText').addEventListener('click', async () => {
+  const box = $('#srcText'); const text = box.value;
+  if (String(text).trim().length >= 20) box.value = '';   // 누르는 즉시 비운다 (저장 중 다음 자료 입력 가능)
+  if (!(await addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim(), text })) && !box.value) box.value = text;
 });
 $('#srcPdf').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -701,7 +759,7 @@ $('#srcPdf').addEventListener('change', async (e) => {
     const r = await extractPdfText(f, { from, to, onProgress: (i, n) => { label.firstChild.textContent = `📄 PDF 읽는 중… ${i}/${n}쪽`; } });
     if (r.text.replace(/\s/g, '').length < 50) {
       srcMsg('글자를 거의 찾지 못했습니다. 스캔본(이미지) PDF라면 쪽을 캡처해 "이미지 (AI)"로 올려 주세요.', true);
-    } else if (addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || `${f.name.replace(/\.pdf$/i, '')} (${r.from}–${r.to}쪽 / 전체 ${r.pages}쪽)`, text: r.text })) {
+    } else if (await addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || `${f.name.replace(/\.pdf$/i, '')} (${r.from}–${r.to}쪽 / 전체 ${r.pages}쪽)`, text: r.text })) {
       $('#pdfFrom').value = ''; $('#pdfTo').value = '';
     }
   } catch (err) { console.error(err); srcMsg('PDF를 읽지 못했습니다. 암호가 걸린 파일인지 확인해 주세요.'); }
@@ -715,7 +773,7 @@ $('#srcAddUrl').addEventListener('click', async () => {
   try {
     const d = await ai.fetchPosting(url);
     if (!d.text) throw new Error('본문이 이미지로 되어 있습니다. 캡처해서 "이미지 (AI)"로 올려 주세요.');
-    if (addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || url.replace(/^https?:\/\//, '').slice(0, 50), text: d.text, url })) $('#srcUrl').value = '';
+    if (await addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || url.replace(/^https?:\/\//, '').slice(0, 50), text: d.text, url }) && $('#srcUrl').value.trim() === url) $('#srcUrl').value = '';
   } catch (err) { srcMsg(ai.errorMessage(err)); }
   finally { busy(btn, false); }
 });
@@ -727,7 +785,7 @@ $('#srcImg').addEventListener('change', async (e) => {
   label.firstChild.textContent = '🖼 AI가 이미지를 읽는 중…';
   try {
     const tiles = (await Promise.all(files.map(fileToTiles))).flat().slice(0, MAX_TILES);
-    addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || files[0].name, text: await ai.ocr(tiles) });
+    await addSource({ type: $('#srcType').value, title: $('#srcTitle').value.trim() || files[0].name, text: await ai.ocr(tiles) });
   } catch (err) { srcMsg(ai.errorMessage(err)); }
   finally { label.firstChild.textContent = old; }
 });
@@ -739,7 +797,7 @@ $('#esgSrcBtn').addEventListener('click', async () => {
   try {
     const r = await store.esgPrograms(name, normCompany);
     if (!r) srcMsg(`ESG 커리어 맵의 사회공헌백서 자료에 '${name}'이(가) 없습니다. 공식 기업명(예: 삼성전자, 한국전력공사)으로 입력했는지 확인해 주세요.`, true);
-    else addSource({ type: 'esg', title: `${r.org} 사회공헌 프로그램 ${r.count}건 (사회공헌백서)`, text: r.text });
+    else await addSource({ type: 'esg', title: `${r.org} 사회공헌 프로그램 ${r.count}건 (사회공헌백서)`, text: r.text });
   } catch (err) { srcMsg(`${err.message} ESG 커리어 맵이 같은 주소(wksgh812-code.github.io)에 배포되어 있어야 합니다.`); }
   finally { busy(btn, false); }
 });
@@ -750,7 +808,7 @@ $('#webResearchBtn').addEventListener('click', async () => {
   const btn = $('#webResearchBtn'); busy(btn, true, 'AI가 웹을 조사하는 중 (1~3분)');
   try {
     const text = await ai.webResearch({ company: name, position: cur().position });
-    addSource({ type: 'web', title: `AI 웹 조사 (${new Date().toLocaleDateString('ko-KR')})`, text });
+    await addSource({ type: 'web', title: `AI 웹 조사 (${new Date().toLocaleDateString('ko-KR')})`, text });
   } catch (err) { srcMsg(ai.errorMessage(err)); }
   finally { busy(btn, false); }
 });
@@ -896,5 +954,16 @@ function renderAll() {
   if ($('#step-company').classList.contains('active')) renderCompany();
 }
 
-state = store.load();
-ensureApp(); renderAiBtn(); renderAll();
+(async function start() {
+  renderAiBtn();
+  try {
+    const r = await store.init();
+    state = r.state; textCache = r.texts;
+    if (r.migrated) toast('저장 방식을 바꿨습니다: 데이터를 더 넉넉한 브라우저 저장소(IndexedDB)로 옮겼습니다.');
+  } catch (e) {
+    console.error(e);
+    toast('저장된 데이터를 불러오지 못했습니다. 백업 파일이 있다면 "백업·복원"으로 복원해 주세요.');
+  }
+  ensureApp(); renderAll();
+  if (store.backend === 'local') setSaveState('IndexedDB 를 쓸 수 없어 기본 저장소(약 5MB)에 저장합니다');
+})();
